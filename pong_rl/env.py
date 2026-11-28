@@ -9,6 +9,15 @@ Rewards:
     * ``-1`` when the agent misses; the episode ends.
     * ``0`` when the agent scores; the episode ends.
     * The episode is also cut off at ``max_steps`` (reward ``0``).
+    * Shaping: ``-shaping * |paddle_y - ball_y| / height`` on every step that does not end
+      the episode while the ball moves toward the agent (measured after the tick). It nudges
+      the paddle toward the ball before the sparse +/-1 arrives. Pass ``shaping=0`` to switch
+      it off. Terminal steps are never shaped, so a miss is exactly -1.
+
+Shaping bound: the normalised distance is at most about 0.84 and one approach lasts at most
+about 748 px / (5 px/tick * cos 60 deg) = ~300 ticks, so at the default 0.001 one approach
+costs at most about -0.25 (typically about -0.05). That is far below the +1 for a return, so
+shaping guides the agent without changing which outcome is best.
 
 ``info["event"]`` says which of these ended the episode, so a truncation at ``max_steps`` can
 be told apart from a real ending.
@@ -38,6 +47,7 @@ class PongEnv:
         seed: seeds every source of randomness. Episodes after one :meth:`reset` carry on
             the same streams, so they differ from each other but the sequence is reproducible.
         max_steps: an episode is cut off after this many steps.
+        shaping: coefficient of the distance shaping reward; ``0`` switches it off.
 
     Call :meth:`reset` before the first :meth:`step` and after every episode.
     """
@@ -48,9 +58,13 @@ class PongEnv:
         bot_difficulty: str | BotProfile = "medium",
         seed: int = 0,
         max_steps: int = 5000,
+        shaping: float = 0.001,
     ) -> None:
         if max_steps < 1:
             raise ValueError("max_steps must be at least 1")
+        if shaping < 0:
+            raise ValueError("shaping must not be negative")
+        self.shaping = shaping
         self.config = game_config or GameConfig()
         self.max_steps = max_steps
         game_rng, bot_rng = self._make_rngs(seed)
@@ -109,7 +123,13 @@ class PongEnv:
             event = "max_steps"
 
         self._done = event is not None
-        info = {"rally": self._rally, "steps": self._steps, "event": event}
+        shaping = 0.0
+        if not self._done and self.game.ball_vx < 0:
+            distance = abs(self.game.left_y - self.game.ball_y) / self.config.height
+            shaping = -self.shaping * distance
+            reward += shaping
+
+        info = {"rally": self._rally, "steps": self._steps, "event": event, "shaping": shaping}
         return self._state(), reward, self._done, info
 
     def frame(self) -> dict[str, Any]:

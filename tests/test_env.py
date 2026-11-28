@@ -6,7 +6,8 @@ UP, STAY, DOWN = 0, 1, 2
 
 
 def make_env(**kwargs) -> PongEnv:
-    env = PongEnv(seed=0, **kwargs)
+    """A reset env; shaping is off unless asked for, so rewards are exact."""
+    env = PongEnv(**{"seed": 0, "shaping": 0.0, **kwargs})
     env.reset()
     return env
 
@@ -88,7 +89,7 @@ def test_max_steps_truncates():
     env = make_env(max_steps=3)
     results = [env.step(STAY) for _ in range(3)]
     assert [done for _, _, done, _ in results] == [False, False, True]
-    assert results[-1][3] == {"rally": 0, "steps": 3, "event": "max_steps"}
+    assert results[-1][3] == {"rally": 0, "steps": 3, "event": "max_steps", "shaping": 0.0}
 
 
 def test_step_after_done_raises():
@@ -104,3 +105,55 @@ def test_step_after_done_raises():
 def test_rejects_bad_max_steps():
     with pytest.raises(ValueError):
         PongEnv(max_steps=0)
+
+
+def shaped_step(paddle_y: float, vx: float, shaping: float = 0.001):
+    """One STAY step with the ball at y=200 moving horizontally at vx, far from both paddles."""
+    env = make_env(shaping=shaping)
+    env.game.left_y = paddle_y
+    place_ball(env, x=400.0, y=200.0, vx=vx)
+    return env, env.step(STAY)
+
+
+def test_shaping_penalises_distance_while_ball_approaches():
+    env, (_, reward, done, info) = shaped_step(paddle_y=100.0, vx=-5.0)
+    assert not done
+    expected = -0.001 * 100.0 / env.config.height
+    assert reward == pytest.approx(expected)
+    assert info["shaping"] == pytest.approx(expected)
+
+
+def test_shaping_grows_with_distance():
+    _, (_, near, _, _) = shaped_step(paddle_y=180.0, vx=-5.0)
+    _, (_, far, _, _) = shaped_step(paddle_y=60.0, vx=-5.0)
+    assert far < near < 0
+
+
+def test_no_shaping_while_ball_moves_away():
+    _, (_, reward, _, info) = shaped_step(paddle_y=100.0, vx=5.0)
+    assert reward == 0.0
+    assert info["shaping"] == 0.0
+
+
+def test_shaping_zero_switches_it_off():
+    _, (_, reward, _, info) = shaped_step(paddle_y=100.0, vx=-5.0, shaping=0.0)
+    assert reward == 0.0
+    assert info["shaping"] == 0.0
+
+
+def test_terminal_rewards_are_not_shaped():
+    env = make_env(shaping=0.001)
+    env.game.left_y = env.config.paddle_height / 2
+    place_ball(env, x=50.0, y=350.0, vx=-5.0)
+    for _ in range(100):
+        _, reward, done, info = env.step(STAY)
+        if done:
+            break
+    assert info["event"] == "miss"
+    assert reward == -1.0
+    assert info["shaping"] == 0.0
+
+
+def test_rejects_negative_shaping():
+    with pytest.raises(ValueError):
+        PongEnv(shaping=-0.1)
