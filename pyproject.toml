@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flask-pong-rl"
+description = "Tabular Q-learning agent that learns a pong-style game, with a Flask viewer"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "flask>=3.0",
+    "numpy>=1.26",
+]
+dynamic = ["version"]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "ruff>=0.17",
+    "pre-commit>=4",
+]
+
+[project.scripts]
+pong-rl = "pong_rl.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["pong_rl*"]
+
+[tool.setuptools.package-data]
+"pong_rl.web" = ["templates/*.html"]
+
+[tool.setuptools.dynamic]
+version = { attr = "pong_rl.__version__" }
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
