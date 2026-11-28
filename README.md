@@ -11,8 +11,8 @@ and reviewed by an AI coding agent under the maintainer's approval (see [AGENTS.
 ## Status
 
 The game engine, scripted bot, environment, Q-learning agent and headless training are in place:
-`pong-rl train` trains an agent and saves its Q-table. The web app still serves a simple index
-page; the live viewer and training dashboard arrive in later issues.
+`pong-rl train` trains an agent and saves its Q-table, and `pong-rl serve` lets you watch it play
+the bot in the browser at `/watch`. The training dashboard arrives in a later issue.
 
 ## Requirements
 
@@ -50,7 +50,8 @@ Without activating, call it by path instead: `.venv/Scripts/pong-rl` or `.venv/b
 pong-rl --help
 pong-rl train                               # 3000 episodes vs. the medium bot -> qtable.npz
 pong-rl train --episodes 5000 --seed 1 --difficulty hard --out hard.npz --log train.jsonl
-pong-rl serve                               # http://127.0.0.1:5000
+pong-rl serve                               # http://127.0.0.1:5000, watch at /watch
+pong-rl serve --qtable hard.npz             # watch the agent from a specific Q-table
 pong-rl serve --host 0.0.0.0 --port 8080    # custom interface and port
 ```
 
@@ -60,6 +61,23 @@ config as `.npz`), `--log PATH` (one JSON line per episode), `--log-every K` (a 
 every K episodes, `0` for none) and `--eval-episodes M` (greedy games played after training to
 report the win rate, `0` to skip). With the defaults, training takes about 10 seconds and the
 greedy agent wins about half its points against the medium bot.
+
+## Watching the agent
+
+Open <http://127.0.0.1:5000/watch> after `pong-rl serve`. The page shows the agent (left paddle)
+playing the bot (right paddle) with the score, the current rally and which agent is playing. The
+bot difficulty can be changed on the page.
+
+The server runs the match and streams it with Server-Sent Events: `GET /stream?difficulty=medium`
+returns `text/event-stream` with one `data: {json frame}` event at about 30 FPS (two engine ticks
+per frame). An optional `seed` (0 to 2^32 - 1, default 0) picks the game, and an unknown
+difficulty or a bad seed returns 400. Each viewer gets its own game. The agent plays greedily
+with the Q-table from `--qtable` (default `qtable.npz`, the file `train` writes). Without that
+file it is an untrained agent that moves at random, and the page says so. The file is read again
+for every new stream, so after training finishes a page reload picks it up.
+
+The browser only draws: `pong_rl/web/static/js/render.js` paints the field, paddles, ball and
+score from each frame, scaled from the field size the server sends.
 
 `serve` binds to `127.0.0.1` by default and always runs with `debug=False`. Binding to `0.0.0.0`
 makes the server reachable from other machines on your network, so only do that on a network you
@@ -85,11 +103,13 @@ pong_rl/
   env.py             Gym-style environment (reset/step, rewards)
   agent.py           tabular Q-learning agent, Q-table save/load
   training.py        training loop, episode logs, greedy evaluation
+  match.py           continuous agent-vs-bot match for the viewer
   cli.py             pong-rl console script (train, serve)
   web/
     __init__.py      create_app() Flask app factory
-    routes.py        HTTP routes
+    routes.py        HTTP routes: /, /watch, /stream (SSE)
     templates/       HTML templates
+    static/js/       render.js (canvas drawing) and watch.js (stream + HUD)
 tests/               pytest suite
 docs/digest/         one learning digest per issue
 pyproject.toml       package metadata, dependencies, ruff and pytest config
