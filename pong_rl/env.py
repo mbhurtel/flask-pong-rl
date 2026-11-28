@@ -152,12 +152,21 @@ class PongEnv:
         return self.game.to_dict()
 
     def _state(self) -> State:
-        """(ball_x, ball_y, ball_vx, ball_vy, paddle_y), positions in [0, 1], speeds in [-1, 1]."""
-        cfg, g = self.config, self.game
-        return (
-            g.ball_x / cfg.width,
-            g.ball_y / cfg.height,
-            g.ball_vx / cfg.max_speed,
-            g.ball_vy / cfg.max_speed,
-            g.left_y / cfg.height,
-        )
+        return observe(self.game)
+
+
+def observe(game: Game) -> State:
+    """The left paddle's view of ``game``, as the agent sees it.
+
+    ``(ball_x, ball_y, ball_vx, ball_vy, paddle_y)``, positions in [0, 1], speeds in [-1, 1].
+    Shared by :class:`PongEnv` and the viewer's match runner, so a trained agent sees the
+    same state in both.
+    """
+    cfg = game.config
+    return (
+        game.ball_x / cfg.width,
+        game.ball_y / cfg.height,
+        game.ball_vx / cfg.max_speed,
+        game.ball_vy / cfg.max_speed,
+        game.left_y / cfg.height,
+    )
