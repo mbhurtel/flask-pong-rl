@@ -111,8 +111,7 @@ def test_stream_defaults_to_medium(fast_client):
 
 def test_stream_advances_ticks_per_frame(fast_client):
     frames = read_events(fast_client.get("/stream"), 4)
-    assert [frame["tick"] for frame in frames] == [0, 2, 4, 6]
-    assert TICKS_PER_FRAME == 2
+    assert [frame["tick"] for frame in frames] == [n * TICKS_PER_FRAME for n in range(4)]
 
 
 def test_stream_is_reproducible_per_seed(fast_client):
@@ -134,6 +133,8 @@ def test_stream_is_reproducible_per_seed(fast_client):
         "seed=1.5",
         "seed=%201",
         f"seed={2**32}",
+        "seed=" + "1" * 5000,
+        "seed=" + "0" * 11,
         "seed=",
     ],
 )
@@ -179,10 +180,18 @@ def test_client_disconnect_ends_the_stream(fast_client, caplog):
 
 
 def test_viewers_get_independent_matches(fast_client):
-    first = fast_client.get("/stream")
-    first_frames = read_events(first, 1)
-    second_frames = read_events(fast_client.get("/stream"), 1)
-    assert first_frames == second_frames  # both start fresh from the same seed
+    first, second = fast_client.get("/stream"), fast_client.get("/stream")
+    first_events, second_events = iter(first.response), iter(second.response)
+    try:
+        first_ticks = [json.loads(next(first_events)[6:])["tick"] for _ in range(5)]
+        second_tick = json.loads(next(second_events)[6:])["tick"]
+        first_next = json.loads(next(first_events)[6:])["tick"]
+    finally:
+        first.close()
+        second.close()
+    assert first_ticks == [n * TICKS_PER_FRAME for n in range(5)]
+    assert second_tick == 0  # the second viewer starts its own game
+    assert first_next == 5 * TICKS_PER_FRAME  # and did not advance the first one
 
 
 def test_sse_frames_paces_on_a_fixed_deadline():

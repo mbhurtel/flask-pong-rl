@@ -50,8 +50,10 @@ def stream() -> Response | tuple[Response, int]:
     if difficulty not in DIFFICULTIES:
         return _bad_request(f"difficulty must be one of {sorted(DIFFICULTIES)}")
     seed_text = request.args.get("seed", "0")
-    # isdecimal() rejects signs, spaces and non-ASCII digits that int() would accept.
-    if not (seed_text.isascii() and seed_text.isdecimal()) or int(seed_text) > MAX_SEED:
+    # isdecimal() rejects signs, spaces and non-ASCII digits that int() would accept. The
+    # length check comes first: int() refuses strings over 4300 digits with a ValueError.
+    is_digits = seed_text.isascii() and seed_text.isdecimal()
+    if not is_digits or len(seed_text) > len(str(MAX_SEED)) or int(seed_text) > MAX_SEED:
         return _bad_request(f"seed must be an integer in 0..{MAX_SEED}")
 
     policy = load_policy(current_app.config["QTABLE_PATH"])
