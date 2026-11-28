@@ -40,7 +40,7 @@ class BotProfile:
 
 DIFFICULTIES: dict[str, BotProfile] = {
     "easy": BotProfile(speed_fraction=0.5, reaction_delay=8, aim_sigma=30.0, dead_zone=4.0),
-    "medium": BotProfile(speed_fraction=0.75, reaction_delay=4, aim_sigma=15.0, dead_zone=4.0),
+    "medium": BotProfile(speed_fraction=0.6, reaction_delay=6, aim_sigma=20.0, dead_zone=4.0),
     "hard": BotProfile(speed_fraction=1.0, reaction_delay=1, aim_sigma=5.0, dead_zone=4.0),
 }
 
@@ -49,21 +49,28 @@ class ScriptedBot:
     """Ball-tracking opponent for the right paddle.
 
     Args:
-        difficulty: one of the keys of :data:`DIFFICULTIES`.
+        difficulty: one of the keys of :data:`DIFFICULTIES`, or a custom :class:`BotProfile`.
         rng: the only source of randomness. Pass ``random.Random(seed)`` for a reproducible bot.
         config: field parameters (the frame does not carry the field size); defaults to
             :class:`GameConfig`.
     """
 
     def __init__(
-        self, difficulty: str, rng: random.Random, config: GameConfig | None = None
+        self,
+        difficulty: str | BotProfile,
+        rng: random.Random,
+        config: GameConfig | None = None,
     ) -> None:
-        if difficulty not in DIFFICULTIES:
+        if isinstance(difficulty, BotProfile):
+            self.difficulty = "custom"
+            self.profile = difficulty
+        elif difficulty in DIFFICULTIES:
+            self.difficulty = difficulty
+            self.profile = DIFFICULTIES[difficulty]
+        else:
             raise ValueError(
                 f"unknown difficulty {difficulty!r}; expected one of {sorted(DIFFICULTIES)}"
             )
-        self.difficulty = difficulty
-        self.profile = DIFFICULTIES[difficulty]
         self.rng = rng
         self.config = config or GameConfig()
         self.reset()
@@ -86,7 +93,9 @@ class ScriptedBot:
             self._aim_offset = self.rng.gauss(0.0, self.profile.aim_sigma)
 
         # The oldest entry is the ball as it was reaction_delay ticks ago (or the first
-        # frame seen, until the history fills up).
+        # frame seen, until the history fills up). The history is not cleared on a new
+        # rally: for reaction_delay ticks after a point the bot still reacts to the last
+        # ball, like a player who has not yet noticed the serve.
         self._seen.append((ball["y"], ball["vx"]))
         seen_y, seen_vx = self._seen[0]
 

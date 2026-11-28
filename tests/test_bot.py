@@ -21,12 +21,30 @@ def make_frame(ball_y: float, paddle_y: float, vx: float = 5.0, score=(0, 0)) ->
 
 
 def exact_bot(difficulty: str = "hard", **overrides) -> ScriptedBot:
-    """A bot with no aim error, so its target is exactly the (delayed) ball y."""
-    bot = make_bot(difficulty)
-    fields = {**vars(bot.profile), "aim_sigma": 0.0, **overrides}
-    bot.profile = BotProfile(**fields)
-    bot.reset()
-    return bot
+    """A preset bot with no aim error, so its target is exactly the (delayed) ball y."""
+    fields = {**vars(DIFFICULTIES[difficulty]), "aim_sigma": 0.0, **overrides}
+    return ScriptedBot(BotProfile(**fields), random.Random(0))
+
+
+def aim_target(bot: ScriptedBot, ball_y: float = 200.0, score=(0, 0)) -> float:
+    """Find the y a bot is aiming at from its actions alone.
+
+    The bot moves DOWN while its paddle is above the target and UP while below it, so
+    bisecting on the paddle position finds the target. Needs speed_fraction 1 and no dead zone.
+    """
+    low, high = -1000.0, 1400.0
+    for _ in range(50):
+        mid = (low + high) / 2
+        if bot.act(make_frame(ball_y=ball_y, paddle_y=mid, score=score)) == DOWN:
+            low = mid
+        else:
+            high = mid
+    return (low + high) / 2
+
+
+def aiming_bot(seed: int, aim_sigma: float = 30.0) -> ScriptedBot:
+    profile = BotProfile(speed_fraction=1.0, reaction_delay=0, aim_sigma=aim_sigma, dead_zone=0.0)
+    return ScriptedBot(profile, random.Random(seed))
 
 
 # --- presets ----------------------------------------------------------------------------
@@ -39,6 +57,13 @@ def test_presets_exist():
 def test_harder_presets_are_faster():
     speeds = [DIFFICULTIES[d].speed_fraction for d in ("easy", "medium", "hard")]
     assert speeds == sorted(speeds)
+
+
+def test_custom_profile_is_accepted():
+    profile = BotProfile(speed_fraction=0.3, reaction_delay=2, aim_sigma=1.0, dead_zone=2.0)
+    bot = ScriptedBot(profile, random.Random(0))
+    assert bot.profile is profile
+    assert bot.difficulty == "custom"
 
 
 def test_unknown_difficulty_raises():
@@ -102,26 +127,24 @@ def test_reset_clears_the_history():
     assert bot.act(make_frame(ball_y=50, paddle_y=200)) == UP
 
 
+def test_without_aim_error_the_bot_aims_at_the_ball():
+    assert aim_target(aiming_bot(seed=0, aim_sigma=0.0)) == pytest.approx(200, abs=1e-6)
+
+
 def test_aim_offset_is_resampled_only_on_a_new_rally():
-    bot = make_bot("easy", seed=1)
-    bot.act(make_frame(ball_y=200, paddle_y=200))
-    first = bot._aim_offset
-    bot.act(make_frame(ball_y=210, paddle_y=200))
-    assert bot._aim_offset == first
-    bot.act(make_frame(ball_y=200, paddle_y=200, score=(1, 0)))
-    assert bot._aim_offset != first
+    bot = aiming_bot(seed=1)
+    first = aim_target(bot) - 200
+    assert first != pytest.approx(0)
+    assert aim_target(bot, ball_y=250) - 250 == pytest.approx(first)
+    assert aim_target(bot, score=(1, 0)) - 200 != pytest.approx(first)
 
 
 def test_aim_offset_follows_aim_sigma():
-    offsets = []
-    for seed in range(200):
-        bot = make_bot("easy", seed=seed)
-        bot.act(make_frame(ball_y=200, paddle_y=200))
-        offsets.append(bot._aim_offset)
+    offsets = [aim_target(aiming_bot(seed=seed)) - 200 for seed in range(200)]
     mean = sum(offsets) / len(offsets)
     std = (sum((o - mean) ** 2 for o in offsets) / len(offsets)) ** 0.5
     assert abs(mean) < 5
-    assert 25 < std < 35  # easy aim_sigma is 30
+    assert 25 < std < 35
 
 
 def test_same_seed_gives_same_actions():
