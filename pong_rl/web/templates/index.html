@@ -38,6 +38,28 @@
       .field { width: 100%; height: auto; display: block; border: 1px solid var(--border); }
       .field .agent { fill: var(--agent); }
       .field .bot { fill: var(--bot); }
+      .status {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem 2rem;
+        padding: 0.75rem 1rem;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+      }
+      .status p { margin: 0; }
+      .status strong { color: #fff; }
+      .dot {
+        display: inline-block;
+        width: 0.6em;
+        height: 0.6em;
+        margin-right: 0.3em;
+        border-radius: 50%;
+        background: #666;
+      }
+      .dot.ok { background: #81c784; }
+      .dot.warn { background: #ef9a9a; }
+      .dot.busy { background: var(--bot); }
       .cards {
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -103,6 +125,32 @@
           <text x="20" y="186" class="agent" font-size="12" font-family="system-ui, sans-serif">agent</text>
           <text x="380" y="186" class="bot" font-size="12" font-family="system-ui, sans-serif" text-anchor="end">bot</text>
         </svg>
+      </section>
+
+      <section class="status" aria-label="Status">
+        <p id="agent-status">
+          <span class="dot {{ 'ok' if agent_source != 'none' else 'warn' }}" aria-hidden="true"></span>
+          Agent:
+          {% if agent_source == "dashboard" %}
+          <strong>trained</strong> by the last dashboard run
+          {% elif agent_source == "file" %}
+          <strong>trained</strong>, loaded from <code>{{ qtable_name }}</code>
+          {% else %}
+          <strong>untrained</strong>, it moves at random until you
+          <a href="{{ url_for('main.dashboard') }}">train it</a> or run <code>pong-rl train</code>
+          {% endif %}
+        </p>
+        <p id="training-status">
+          <span class="dot {{ 'busy' if training.status == 'running' else ('warn' if training.status == 'error' else 'idle') }}" aria-hidden="true"></span>
+          Training:
+          {% if training.status == "running" %}
+          <strong>running</strong>, episode {{ training.episode }} of {{ training.params.episodes }}
+          {% elif training.status == "idle" %}
+          <strong>idle</strong>, no run since the server started
+          {% else %}
+          <strong>{{ training.status }}</strong> after {{ training.episode }} episodes
+          {% endif %}
+        </p>
       </section>
 
       <section class="cards" aria-label="Pages">
