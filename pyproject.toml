@@ -41,4 +41,7 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra"
+addopts = "-ra --strict-markers"
+markers = [
+    "slow: longer end-to-end tests; skip them locally with -m \"not slow\" (CI runs them)",
+]
