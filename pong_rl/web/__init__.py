@@ -10,6 +10,8 @@ DEFAULT_CONFIG = {
     # Q-table the viewer's agent plays with; None or a missing file means an untrained agent.
     "QTABLE_PATH": None,
     "STREAM_FPS": 30,
+    # Request bodies are tiny JSON objects; anything bigger is refused with 413 unread.
+    "MAX_CONTENT_LENGTH": 16 * 1024,
     # Upper bound on the episodes one dashboard run may ask for (about a minute of training).
     "TRAIN_MAX_EPISODES": 20_000,
     # Seconds between checks for new metrics in /train/stream.

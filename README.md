@@ -101,6 +101,11 @@ chart library or CDN.
 | `GET /train/status` | Status, params, last episode and the metric history (the last 2,000 episodes). |
 | `GET /train/stream` | Server-Sent Events: the full history first, then only the new points about twice a second. |
 
+Both POSTs need `Content-Type: application/json` and return 415 without it, and request bodies
+over 16 KiB return 413. A cross-origin page can POST `text/plain` or form data without the
+browser asking the server first, so without the JSON requirement any site open in your browser
+could start or stop training on localhost.
+
 ## Running the server
 
 `serve` uses the Flask development server with `threaded=True`, so each viewer stream, the

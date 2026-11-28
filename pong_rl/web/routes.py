@@ -150,11 +150,28 @@ def _parse_training_params(body: object) -> TrainingParams | str:
     return TrainingParams(**values)
 
 
+def _not_json() -> tuple[Response, int] | None:
+    """A 415 response unless the request says its body is JSON.
+
+    This is the CSRF guard for the control endpoints. A cross-origin page can send a "simple"
+    POST (``text/plain`` or a form) without asking first, so any site open in the browser
+    could start or stop training on localhost. A JSON content type makes the request
+    non-simple: the browser sends a CORS preflight first, and this app answers it without CORS
+    headers, so the browser never sends the POST itself.
+    """
+    if request.is_json:
+        return None
+    return jsonify(error="the request must have Content-Type: application/json"), 415
+
+
 @bp.post("/train/start")
 def train_start() -> tuple[Response, int]:
-    # An empty body means "all defaults"; anything else must parse as JSON.
+    if (refused := _not_json()) is not None:
+        return refused
+    # An empty body means "all defaults"; anything else must parse as JSON. Its size is
+    # bounded by MAX_CONTENT_LENGTH (413 beyond it).
     if request.get_data():
-        body = request.get_json(force=True, silent=True)
+        body = request.get_json(silent=True)
         if body is None:
             return _bad_request("the body must be valid JSON")
     else:
@@ -170,7 +187,9 @@ def train_start() -> tuple[Response, int]:
 
 
 @bp.post("/train/stop")
-def train_stop() -> Response:
+def train_stop() -> Response | tuple[Response, int]:
+    if (refused := _not_json()) is not None:
+        return refused
     manager = _manager()
     stopping = manager.stop()
     return jsonify(stopping=stopping, **manager.snapshot())

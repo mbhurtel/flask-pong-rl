@@ -327,9 +327,34 @@ def finish_run_status(client, app):
 
 
 def test_start_without_a_body_uses_the_defaults(client):
-    response = client.post("/train/start")
+    response = client.post("/train/start", content_type="application/json")
     assert response.status_code == 202
     assert response.get_json()["params"] == TRAIN_DEFAULTS
+
+
+@pytest.mark.parametrize("url", ["/train/start", "/train/stop"])
+@pytest.mark.parametrize(
+    "content_type", [None, "text/plain", "application/x-www-form-urlencoded", "multipart/form-data"]
+)
+def test_control_endpoints_refuse_non_json_requests(client, app, url, content_type):
+    # Content types a cross-origin page may POST without a CORS preflight (CSRF).
+    response = client.post(url, data='{"episodes": 10}', content_type=content_type)
+    assert response.status_code == 415
+    assert "application/json" in response.get_json()["error"]
+    assert manager_of(app).snapshot()["status"] == "idle"
+
+
+def test_stop_refuses_a_non_json_request_while_running(client, app):
+    client.post("/train/start", json={"episodes": LONG_RUN})
+    assert client.post("/train/stop", data="", content_type="text/plain").status_code == 415
+    assert manager_of(app).snapshot()["status"] == "running"
+
+
+def test_start_refuses_an_oversized_body(client, app):
+    body = json.dumps({"episodes": 10, "padding": "x" * 20_000})
+    response = client.post("/train/start", data=body, content_type="application/json")
+    assert response.status_code == 413
+    assert manager_of(app).snapshot()["status"] == "idle"
 
 
 def test_second_start_while_running_returns_409(client):
@@ -344,7 +369,7 @@ def test_second_start_while_running_returns_409(client):
 
 def test_stop_ends_a_running_run(client, app):
     client.post("/train/start", json={"episodes": LONG_RUN})
-    response = client.post("/train/stop")
+    response = client.post("/train/stop", json={})
     assert response.status_code == 200
     assert response.get_json()["stopping"] is True
     snapshot = finish_run_status(client, app)
@@ -353,7 +378,7 @@ def test_stop_ends_a_running_run(client, app):
 
 
 def test_stop_without_a_run_is_harmless(client):
-    response = client.post("/train/stop")
+    response = client.post("/train/stop", content_type="application/json")
     assert response.status_code == 200
     assert response.get_json()["stopping"] is False
     assert response.get_json()["status"] == "idle"
