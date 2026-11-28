@@ -67,9 +67,11 @@ class PongEnv:
         self.shaping = shaping
         self.config = game_config or GameConfig()
         self.max_steps = max_steps
-        game_rng, bot_rng = self._make_rngs(seed)
-        self.game = Game(game_rng, self.config)
-        self.bot = ScriptedBot(bot_difficulty, bot_rng, self.config)
+        # Game() serves on construction, which would use up a draw. Build with throwaway RNGs
+        # and install the seeded ones after, so reset() here and reset(seed) start alike.
+        self.game = Game(random.Random(0), self.config)
+        self.bot = ScriptedBot(bot_difficulty, random.Random(0), self.config)
+        self.game.rng, self.bot.rng = self._make_rngs(seed)
         self._steps = 0
         self._rally = 0
         self._done = True  # no episode is running until reset()
