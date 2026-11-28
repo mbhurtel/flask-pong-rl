@@ -2,7 +2,8 @@ import random
 
 import pytest
 
-from pong_rl.env import N_ACTIONS, PongEnv
+from pong_rl.engine import Game
+from pong_rl.env import N_ACTIONS, PongEnv, observe
 
 UP, STAY, DOWN = 0, 1, 2
 
@@ -204,3 +205,35 @@ def test_episodes_continue_the_stream():
     first, second = rollout(PongEnv(bot_difficulty="hard", seed=7, max_steps=2000), n_episodes=2)
     assert first[0] != second[0]  # a new serve, not a replay of the first episode
     assert first != second
+
+
+# --- observe() from either side --------------------------------------------------------
+
+
+def _game_with(ball_x, ball_y, ball_vx, ball_vy, left_y, right_y):
+    game = Game(random.Random(0))
+    game.ball_x, game.ball_y, game.ball_vx, game.ball_vy = ball_x, ball_y, ball_vx, ball_vy
+    game.left_y, game.right_y = left_y, right_y
+    return game
+
+
+def test_observe_defaults_to_the_left_paddle():
+    game = _game_with(200.0, 100.0, -7.0, 3.5, 150.0, 300.0)
+    assert observe(game) == observe(game, "left")
+    assert observe(game) == (0.25, 0.25, -0.5, 0.25, 0.375)
+
+
+def test_observe_right_mirrors_x_and_uses_the_right_paddle():
+    game = _game_with(200.0, 100.0, 7.0, 3.5, 150.0, 300.0)
+    assert observe(game, "right") == (0.75, 0.25, -0.5, 0.25, 0.75)
+
+
+def test_mirrored_game_looks_the_same_from_the_other_side():
+    game = _game_with(200.0, 120.0, -4.0, 2.0, 150.0, 250.0)
+    mirror = _game_with(600.0, 120.0, 4.0, 2.0, 250.0, 150.0)
+    assert observe(game, "left") == pytest.approx(observe(mirror, "right"))
+
+
+def test_observe_rejects_an_unknown_side():
+    with pytest.raises(ValueError, match="side"):
+        observe(Game(random.Random(0)), "top")
