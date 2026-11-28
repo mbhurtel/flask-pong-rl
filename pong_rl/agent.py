@@ -12,11 +12,16 @@ more cells, so each one is visited rarely and learning slows down; coarser grids
 that need different actions. Speeds are reduced to their sign: vx has 2 values (the ball always
 moves sideways) and vy has 3 (a flat shot off the paddle centre has vy = 0). That keeps the table
 small at the cost of not seeing how fast the ball is.
+
+Persistence: :meth:`QAgent.save` writes the Q-table, every :class:`AgentConfig` field and the
+current epsilon to one ``.npz`` file of plain arrays; :meth:`QAgent.load` reads it back with
+``allow_pickle=False``, so loading a file cannot run code.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import os
+from dataclasses import asdict, dataclass, fields
 
 import numpy as np
 
@@ -138,3 +143,43 @@ class QAgent:
         """
         self.epsilon = max(self.config.epsilon_end, self.epsilon * self.config.epsilon_decay)
         return self.epsilon
+
+    def save(self, path: str | os.PathLike[str]) -> None:
+        """Write the Q-table, the config and the current epsilon to ``path`` (``.npz``).
+
+        The file is written to exactly ``path``; NumPy does not append ``.npz``.
+        """
+        config = {name: np.asarray(value) for name, value in asdict(self.config).items()}
+        with open(path, "wb") as file:
+            np.savez(file, q=self.q, epsilon=np.asarray(self.epsilon), **config)
+
+    @classmethod
+    def load(cls, path: str | os.PathLike[str], seed: int = 0) -> QAgent:
+        """Rebuild an agent saved with :meth:`save`.
+
+        ``seed`` seeds the new agent's generator (the generator state is not saved). Raises
+        ``ValueError`` if a field is missing, the config is invalid, the Q-table shape does not
+        match the bins or epsilon is outside [0, 1].
+        """
+        names = [field.name for field in fields(AgentConfig)]
+        with np.load(path, allow_pickle=False) as data:
+            missing = sorted({"q", "epsilon", *names} - set(data.files))
+            if missing:
+                raise ValueError(f"{os.fspath(path)} is missing {', '.join(missing)}")
+            q = data["q"]
+            epsilon = float(data["epsilon"])
+            values = {name: data[name] for name in names}
+        values["bins"] = tuple(int(n) for n in np.ravel(values["bins"]))
+        for name in names:
+            if name != "bins":
+                values[name] = float(values[name])
+        config = AgentConfig(**values)
+        expected = (*config.bins, N_ACTIONS)
+        if q.shape != expected:
+            raise ValueError(f"Q-table shape {q.shape} does not match the bins {expected}")
+        if not 0 <= epsilon <= 1:
+            raise ValueError(f"epsilon must be in [0, 1], got {epsilon}")
+        agent = cls(config, seed=seed)
+        agent.q = q.astype(np.float64, copy=False)
+        agent.epsilon = epsilon
+        return agent
