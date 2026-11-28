@@ -56,6 +56,12 @@
   select.addEventListener("change", connect);
   window.addEventListener("resize", resize);
   window.addEventListener("pagehide", () => source && source.close());
+  // A page restored from the back/forward cache keeps the closed stream: open a new one.
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) {
+      connect();
+    }
+  });
   resize();
   connect();
 })();
