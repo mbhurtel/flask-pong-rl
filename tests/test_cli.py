@@ -38,6 +38,20 @@ def test_serve_rejects_invalid_port(port, run_calls):
     assert run_calls == []
 
 
+@pytest.mark.parametrize("host", ["127.0.0.1", "0.0.0.0", "::1", "localhost", "my-box.local"])
+def test_serve_accepts_valid_host(host, run_calls):
+    assert main(["serve", "--host", host]) == 0
+    assert run_calls[0]["host"] == host
+
+
+@pytest.mark.parametrize("host", ["", "bad host", "-box", "box-", "a..b", "999.1.1.1", "a" * 64])
+def test_serve_rejects_invalid_host(host, run_calls):
+    with pytest.raises(SystemExit) as excinfo:
+        main(["serve", "--host", host])
+    assert excinfo.value.code == 2
+    assert run_calls == []
+
+
 def test_no_subcommand_is_usage_error():
     with pytest.raises(SystemExit) as excinfo:
         main([])
