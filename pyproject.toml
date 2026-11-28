@@ -23,6 +23,9 @@ dev = [
 [tool.setuptools.packages.find]
 include = ["pong_rl*"]
 
+[tool.setuptools.package-data]
+"pong_rl.web" = ["templates/*.html"]
+
 [tool.setuptools.dynamic]
 version = { attr = "pong_rl.__version__" }
 
