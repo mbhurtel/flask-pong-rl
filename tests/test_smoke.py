@@ -19,8 +19,12 @@ Choices, made deliberately so the test is deterministic and means something:
   seeds 0-19 the last window beat the first in 19 runs and the greedy agent beat the baseline
   in all 20: the signal is real, and the fixed seed keeps it from being flaky.
 
-Everything is seeded, so the result is the same on every run and machine; if a change to the
-engine, env or agent makes it fail, that change altered how the agent learns.
+Everything is seeded, so on a given platform the result is the same on every run; if a change
+to the engine, env or agent makes it fail, that change altered how the agent learns. Python's
+``random`` and NumPy's PCG64 are bit-identical everywhere, but the engine's ``math.sin`` and
+``math.cos`` come from the platform C library, which may round differently on Windows and
+Linux. Seed 0 passes on both (Windows locally, Linux in CI, about 2-3 s). If it ever fails on
+only one platform, look for a diverging trajectory instead of retrying or loosening the margins.
 """
 
 import time
