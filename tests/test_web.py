@@ -931,3 +931,93 @@ def test_stream_ends_when_its_session_expires():
     finally:
         response.close()
     assert len(play_registry(client)) == 0
+
+
+# --- HTTP surface across all endpoints ---------------------------------------------------
+
+GET_ROUTES = [
+    "/",
+    "/watch",
+    "/stream",
+    "/dashboard",
+    "/train/status",
+    "/train/stream",
+    "/play",
+    "/play/stream",
+]
+POST_ROUTES = ["/train/start", "/train/stop", "/input"]
+
+
+@pytest.mark.parametrize("url", GET_ROUTES)
+def test_read_only_routes_refuse_post(fast_client, url):
+    response = fast_client.post(url, json={})
+    assert response.status_code == 405
+    assert "GET" in response.headers["Allow"]
+
+
+@pytest.mark.parametrize("url", POST_ROUTES)
+@pytest.mark.parametrize("method", ["get", "put", "delete"])
+def test_control_routes_refuse_other_methods(fast_client, url, method):
+    response = getattr(fast_client, method)(url)
+    assert response.status_code == 405
+    assert "POST" in response.headers["Allow"]
+
+
+def test_unknown_route_returns_404(fast_client):
+    assert fast_client.get("/no-such-page").status_code == 404
+
+
+@pytest.mark.parametrize("url", ["/stream", "/train/stream", "/play/stream?session={session}"])
+def test_sse_endpoints_disable_caching_and_proxy_buffering(fast_client, url):
+    response = fast_client.get(url.format(session=start_play(fast_client)))
+    try:
+        assert response.status_code == 200
+        assert response.mimetype == "text/event-stream"
+        assert response.headers["Cache-Control"] == "no-cache"
+        assert response.headers["X-Accel-Buffering"] == "no"
+    finally:
+        response.close()
+
+
+@pytest.mark.parametrize(
+    ("method", "url", "body"),
+    [
+        ("get", "/stream?difficulty=impossible", None),
+        ("get", "/play?opponent=nobody", None),
+        ("post", "/train/start", {"episodes": 0}),
+        ("post", "/input", {"session": "x"}),
+    ],
+)
+def test_bad_requests_answer_with_a_json_error(fast_client, method, url, body):
+    response = getattr(fast_client, method)(url, json=body)
+    assert response.status_code == 400
+    assert response.mimetype == "application/json"
+    assert isinstance(response.get_json()["error"], str)
+
+
+def test_json_with_a_charset_is_accepted(fast_client):
+    session_id = start_play(fast_client)
+    body = {"session": session_id, "action": "up"}
+    assert post_input(fast_client, body, "application/json; charset=utf-8").status_code == 204
+    response = fast_client.post(
+        "/train/stop", data="{}", content_type="application/json; charset=utf-8"
+    )
+    assert response.status_code == 200
+
+
+def test_sse_frames_sends_nothing_when_dead_from_the_start():
+    class CountingSource:
+        steps = 0
+
+        def step(self):
+            self.steps += 1
+
+        def frame(self):
+            raise AssertionError("no frame should be read")
+
+    def fail_sleep(_):
+        raise AssertionError("a dead stream must not sleep")
+
+    source = CountingSource()
+    assert list(sse_frames(source, 30, sleep=fail_sleep, alive=lambda: False)) == []
+    assert source.steps == 0

@@ -1,5 +1,7 @@
 # flask-pong-rl
 
+[![CI](https://github.com/mbhurtel/flask-pong-rl/actions/workflows/ci.yml/badge.svg)](https://github.com/mbhurtel/flask-pong-rl/actions/workflows/ci.yml)
+
 A tabular Q-learning agent that learns an original pong-style game against a scripted bot.
 Everything is pure Python + NumPy: no GPU, no data files. Python owns all game state and training
 runs headless from the command line. Flask is only a viewing/control layer: frames are streamed to
@@ -154,9 +156,18 @@ trust.
 ## Development
 
 ```bash
-pytest -q
+pytest -q                  # the whole suite, about 10 s
+pytest -q -m "not slow"    # skip the training smoke test
 pre-commit run --all-files
 ```
+
+`tests/test_smoke.py` is marked `slow`: it trains 300 episodes against the easy bot with seed 0
+and checks that the win rate goes up and beats a random policy (about 2 s locally, under 60 s
+by assertion).
+
+CI (`.github/workflows/ci.yml`) runs on every pull request and every push to `main`: Ubuntu,
+Python 3.12, `pip install -e ".[dev]"`, `pre-commit run --all-files`, then the full `pytest`
+suite, smoke test included. pip downloads and the pre-commit environments are cached.
 
 The per-issue workflow (commit plan, approvals, PR, review, digest) is described in
 [AGENTS.md](AGENTS.md).
@@ -184,6 +195,7 @@ pong_rl/
 tests/               pytest suite
 docs/digest/         one learning digest per issue
 pyproject.toml       package metadata, dependencies, ruff and pytest config
+.github/workflows/   ci.yml: lint and tests on every pull request and push to main
 AGENTS.md            workflow for AI agents and humans
 .claude/skills/      agent skills: git-commit, pr-description, pr-review, digest
 ```

@@ -82,5 +82,6 @@ python -m venv .venv
 pong_rl/        engine, bot, env, agent, training, cli, web/
 tests/          pytest suite
 docs/digest/    one learning digest per issue
+.github/         workflows/ci.yml: pre-commit + full pytest on every PR and push to main
 .claude/skills/ git-commit, pr-description, pr-review, digest
 ```

@@ -1,5 +1,6 @@
 import random
 
+import numpy as np
 import pytest
 
 from pong_rl.engine import Game
@@ -237,3 +238,26 @@ def test_mirrored_game_looks_the_same_from_the_other_side():
 def test_observe_rejects_an_unknown_side():
     with pytest.raises(ValueError, match="side"):
         observe(Game(random.Random(0)), "top")
+
+
+def test_frame_is_the_engine_frame():
+    env = make_env()
+    env.step(STAY)
+    assert env.frame() == env.game.to_dict()
+
+
+def test_numpy_integer_actions_are_accepted():
+    env = make_env()
+    start = env.game.left_y
+    env.step(np.int64(DOWN))
+    assert env.game.left_y > start
+
+
+def test_bot_returns_count_toward_the_rally_but_are_not_rewarded():
+    env = make_env()
+    cfg = env.config
+    contact = cfg.right_face_x - cfg.ball_radius
+    place_ball(env, contact - 2, env.game.right_y, 5.0)
+    _, reward, done, info = env.step(STAY)
+    assert env.game.ball_vx < 0  # the bot returned it
+    assert (reward, done, info["rally"], info["event"]) == (0.0, False, 1, None)
