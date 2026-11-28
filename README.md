@@ -33,7 +33,15 @@ python -m venv .venv
 .venv/bin/pre-commit install
 ```
 
-With the virtual environment activated, the `pong-rl` command is on your `PATH`.
+Activate the virtual environment to put the `pong-rl` command on your `PATH`:
+
+```bash
+.venv\Scripts\activate        # Windows (cmd or PowerShell)
+source .venv/Scripts/activate # Windows (Git Bash)
+source .venv/bin/activate     # Linux / macOS
+```
+
+Without activating, call it by path instead: `.venv/Scripts/pong-rl` or `.venv/bin/pong-rl`.
 
 ## Usage
 
@@ -69,10 +77,10 @@ pong_rl/
     routes.py        HTTP routes
     templates/       HTML templates
 tests/               pytest suite
+docs/digest/         one learning digest per issue
 pyproject.toml       package metadata, dependencies, ruff and pytest config
 AGENTS.md            workflow for AI agents and humans
 .claude/skills/      agent skills: git-commit, pr-description, pr-review, digest
 ```
 
-Coming in later issues: `pong_rl/engine.py`, `bot.py`, `env.py`, `agent.py`, `training.py` and
-`docs/digest/` (one learning digest per issue).
+Coming in later issues: `pong_rl/engine.py`, `bot.py`, `env.py`, `agent.py` and `training.py`.
