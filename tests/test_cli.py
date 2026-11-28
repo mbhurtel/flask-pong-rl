@@ -1,10 +1,13 @@
+import json
 import subprocess
 import sys
 
+import numpy as np
 import pytest
 from flask import Flask
 
 from pong_rl import __version__
+from pong_rl.agent import QAgent
 from pong_rl.cli import main
 
 
@@ -15,9 +18,68 @@ def run_calls(monkeypatch):
     return calls
 
 
-def test_train_prints_placeholder(capsys):
-    assert main(["train"]) == 0
-    assert "not implemented yet" in capsys.readouterr().out
+def run_train(tmp_path, *extra, name="run"):
+    out, log = tmp_path / name / "qtable.npz", tmp_path / name / "train.jsonl"
+    argv = ["train", "--episodes", "20", "--out", str(out), "--log", str(log), *extra]
+    assert main(argv) == 0
+    return out, log
+
+
+def test_train_writes_loadable_q_table_and_jsonl(tmp_path, capsys):
+    out, log = run_train(tmp_path, "--eval-episodes", "5", "--log-every", "10")
+    agent = QAgent.load(out)
+    assert np.count_nonzero(agent.q) > 0
+
+    lines = log.read_text(encoding="utf-8").splitlines()
+    records = [json.loads(line) for line in lines]
+    assert [r["episode"] for r in records] == list(range(1, 21))
+    fields = {"episode", "total_reward", "rally", "outcome", "epsilon", "win_rate"}
+    assert set(records[0]) == fields
+    assert agent.epsilon < records[-1]["epsilon"]  # decayed after the last episode
+
+    printed = capsys.readouterr().out
+    assert "episode 10/20" in printed and "episode 20/20" in printed
+    assert "saved the Q-table" in printed
+    assert "greedy evaluation over 5 episodes" in printed
+
+
+def test_train_same_seed_gives_identical_files(tmp_path):
+    out_a, log_a = run_train(tmp_path, "--seed", "7", "--eval-episodes", "0", name="a")
+    out_b, log_b = run_train(tmp_path, "--seed", "7", "--eval-episodes", "0", name="b")
+    assert log_a.read_bytes() == log_b.read_bytes()
+    assert np.array_equal(QAgent.load(out_a).q, QAgent.load(out_b).q)
+
+
+def test_train_different_seed_gives_different_log(tmp_path):
+    _, log_a = run_train(tmp_path, "--seed", "1", "--eval-episodes", "0", name="a")
+    _, log_b = run_train(tmp_path, "--seed", "2", "--eval-episodes", "0", name="b")
+    assert log_a.read_bytes() != log_b.read_bytes()
+
+
+def test_train_without_log_writes_only_the_q_table(tmp_path, capsys):
+    out = tmp_path / "qtable.npz"
+    argv = ["train", "--episodes", "5", "--out", str(out), "--eval-episodes", "0"]
+    assert main(argv) == 0
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["qtable.npz"]
+    assert "episode logs" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--episodes", "0"],
+        ["--episodes", "abc"],
+        ["--seed", "-1"],
+        ["--difficulty", "impossible"],
+        ["--log-every", "-1"],
+        ["--eval-episodes", "-1"],
+    ],
+)
+def test_train_rejects_bad_arguments(extra, tmp_path):
+    with pytest.raises(SystemExit) as excinfo:
+        main(["train", "--out", str(tmp_path / "q.npz"), *extra])
+    assert excinfo.value.code == 2
+    assert not (tmp_path / "q.npz").exists()
 
 
 def test_serve_defaults(run_calls):
@@ -67,10 +129,10 @@ def test_version_flag(capsys):
 
 def test_module_entry_point():
     result = subprocess.run(
-        [sys.executable, "-m", "pong_rl.cli", "train"],
+        [sys.executable, "-m", "pong_rl.cli", "train", "--help"],
         capture_output=True,
         text=True,
         check=False,
     )
     assert result.returncode == 0
-    assert "not implemented yet" in result.stdout
+    assert "--episodes" in result.stdout
