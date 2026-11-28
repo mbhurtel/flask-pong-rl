@@ -1,5 +1,6 @@
 import math
 
+import numpy as np
 import pytest
 
 from pong_rl.agent import DEFAULT_BINS, N_ACTIONS, AgentConfig, QAgent, discretize
@@ -146,3 +147,67 @@ def test_decay_epsilon_is_floored_at_epsilon_end():
     for _ in range(10):
         agent.decay_epsilon()
     assert agent.epsilon == 0.2
+
+
+def test_save_load_round_trip(tmp_path):
+    config = AgentConfig(bins=(4, 5, 2, 3, 6), alpha=0.25, gamma=0.9, epsilon_decay=0.99)
+    agent = QAgent(config, seed=1)
+    agent.q[:] = np.random.default_rng(2).normal(size=agent.q.shape)
+    agent.decay_epsilon()
+    path = tmp_path / "qtable.npz"
+    agent.save(path)
+
+    loaded = QAgent.load(path)
+    assert loaded.config == config
+    assert np.array_equal(loaded.q, agent.q)
+    assert loaded.epsilon == agent.epsilon
+    assert loaded.q.dtype == np.float64
+
+
+def test_save_writes_exact_path(tmp_path):
+    path = tmp_path / "table.bin"
+    QAgent().save(path)
+    assert path.exists()
+    assert not (tmp_path / "table.bin.npz").exists()
+
+
+def test_load_rejects_shape_mismatch(tmp_path):
+    path = tmp_path / "bad.npz"
+    agent = QAgent(AgentConfig(bins=(4, 4, 2, 3, 4)))
+    agent.save(path)
+    with np.load(path) as data:
+        contents = dict(data)
+    contents["q"] = np.zeros((5, 4, 2, 3, 4, 3))
+    np.savez(path, **contents)
+    with pytest.raises(ValueError, match="shape"):
+        QAgent.load(path)
+
+
+def test_load_rejects_missing_field(tmp_path):
+    path = tmp_path / "bad.npz"
+    np.savez(path, q=np.zeros((*DEFAULT_BINS, N_ACTIONS)))
+    with pytest.raises(ValueError, match="missing"):
+        QAgent.load(path)
+
+
+def test_load_refuses_pickled_objects(tmp_path):
+    path = tmp_path / "pickled.npz"
+    agent = QAgent(AgentConfig(bins=(2, 2, 2, 3, 2)))
+    agent.save(path)
+    with np.load(path) as data:
+        contents = dict(data)
+    contents["q"] = np.array([{"not": "a table"}], dtype=object)
+    np.savez(path, **contents)
+    with pytest.raises(ValueError, match="allow_pickle"):
+        QAgent.load(path)
+
+
+def test_load_rejects_epsilon_out_of_range(tmp_path):
+    path = tmp_path / "bad.npz"
+    QAgent(AgentConfig(bins=(2, 2, 2, 3, 2))).save(path)
+    with np.load(path) as data:
+        contents = dict(data)
+    contents["epsilon"] = np.asarray(1.5)
+    np.savez(path, **contents)
+    with pytest.raises(ValueError, match="epsilon"):
+        QAgent.load(path)
