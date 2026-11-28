@@ -758,6 +758,110 @@ def test_index_links_to_play(client):
     assert 'href="/play?opponent=agent"' in body
 
 
+def test_index_has_a_card_per_page(client):
+    body = client.get("/").get_data(as_text=True)
+    assert body.count('<article class="card">') == 3
+    for heading in ("<h2>Watch</h2>", "<h2>Train</h2>", "<h2>Play</h2>"):
+        assert heading in body
+
+
+def test_index_has_field_illustration(client):
+    body = client.get("/").get_data(as_text=True)
+    assert '<svg class="field"' in body
+    assert 'role="img"' in body
+
+
+def test_index_uses_no_external_assets(client):
+    body = client.get("/").get_data(as_text=True)
+    assert "http://" not in body
+    assert "https://" not in body
+    assert "<script" not in body
+
+
+def agent_status(client):
+    body = client.get("/").get_data(as_text=True)
+    start = body.index('id="agent-status"')
+    return body[start : body.index("</p>", start)]
+
+
+def training_status(client):
+    body = client.get("/").get_data(as_text=True)
+    start = body.index('id="training-status"')
+    return body[start : body.index("</p>", start)]
+
+
+def test_index_says_the_agent_is_untrained_without_a_qtable(tmp_path):
+    client = create_app({"TESTING": True, "QTABLE_PATH": tmp_path / "no.npz"}).test_client()
+    status = agent_status(client)
+    assert "<strong>untrained</strong>" in status
+    assert 'href="/dashboard"' in status
+
+
+def test_index_says_the_agent_is_untrained_without_a_qtable_path(client):
+    assert "<strong>untrained</strong>" in agent_status(client)
+
+
+def test_index_names_the_qtable_file(tmp_path):
+    path = tmp_path / "hard.npz"
+    QAgent(seed=0).save(path)
+    client = create_app({"TESTING": True, "QTABLE_PATH": str(path)}).test_client()
+    status = agent_status(client)
+    assert "<strong>trained</strong>" in status
+    assert "<code>hard.npz</code>" in status
+    assert str(tmp_path) not in status  # only the file name, never the directory
+
+
+def test_index_prefers_the_dashboard_run_over_the_qtable_file(client, app, tmp_path):
+    path = tmp_path / "qtable.npz"
+    QAgent(seed=0).save(path)
+    app.config["QTABLE_PATH"] = str(path)
+    finish_run(client, app, episodes=5, difficulty="easy")
+    status = agent_status(client)
+    assert "last dashboard run" in status
+    assert "qtable.npz" not in status
+
+
+def test_index_shows_idle_training_before_any_run(client):
+    assert "<strong>idle</strong>" in training_status(client)
+
+
+def test_index_shows_a_finished_run(client, app):
+    finish_run(client, app, episodes=5, difficulty="easy")
+    status = training_status(client)
+    assert "<strong>finished</strong>" in status
+    assert "after 5 episodes" in status
+
+
+def test_index_shows_a_running_run(client, app):
+    response = client.post("/train/start", json={"episodes": 20_000})
+    assert response.status_code == 202
+    status = training_status(client)
+    assert "<strong>running</strong>" in status
+    assert "of 20000" in status
+
+
+def test_index_shows_a_stopped_run(client, app):
+    assert client.post("/train/start", json={"episodes": 20_000}).status_code == 202
+    client.post("/train/stop", json={})
+    assert manager_of(app).wait(10.0)
+    assert "<strong>stopped</strong> after" in training_status(client)
+
+
+def test_index_shows_why_a_run_failed(client, app, monkeypatch):
+    def broken_train(*args, **kwargs):
+        raise RuntimeError("boom <b>")
+
+    monkeypatch.setattr("pong_rl.manager.train", broken_train)
+    finish_run(client, app, episodes=5, difficulty="easy")
+    status = training_status(client)
+    assert "<strong>error</strong>" in status
+    assert "boom &lt;b&gt;" in status  # the message is shown, and escaped
+
+
+def test_index_is_not_cached(client):
+    assert client.get("/").headers["Cache-Control"] == "no-store"
+
+
 def test_play_script_is_served(client):
     response = client.get("/static/js/play.js")
     assert response.status_code == 200

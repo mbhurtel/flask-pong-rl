@@ -63,6 +63,19 @@ every K episodes, `0` for none) and `--eval-episodes M` (greedy games played aft
 report the win rate, `0` to skip). With the defaults, training takes about 10 seconds and the
 greedy agent wins about half its points against the medium bot.
 
+## Home page
+
+Open <http://127.0.0.1:5000/> after `pong-rl serve`. It has a card for each page (Watch, Train,
+Play) and a status line that says:
+
+- **Agent:** where new games get the agent from: the last dashboard run, the `--qtable` file (by
+  name), or neither, in which case the agent is untrained and moves at random.
+- **Training:** whether a dashboard run is idle, running (with its episode count), finished,
+  stopped or failed.
+
+The status is read once when the page loads: reload it to see a change. The page loads no
+scripts and no external assets; the field illustration is inline SVG.
+
 ## Watching the agent
 
 Open <http://127.0.0.1:5000/watch> after `pong-rl serve`. The page shows the agent (left paddle)

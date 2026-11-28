@@ -22,6 +22,7 @@ import json
 import logging
 import time
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any, Protocol
 
 from flask import Blueprint, Response, current_app, jsonify, render_template, request
@@ -47,8 +48,30 @@ SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
 @bp.get("/")
-def index() -> str:
-    return render_template("index.html", version=__version__)
+def index() -> Response:
+    """The home page, with where the agent comes from and the training status.
+
+    It only reads: the manager's policy and a history-free snapshot, and the Q-table file in
+    the same order as :func:`_current_policy`, so the page names the agent new games will use.
+    The status is fixed when the page renders, so it is sent with ``no-store``: going back to
+    the page renders it again instead of showing a stale cached copy.
+    """
+    manager = _manager()
+    qtable_path = current_app.config["QTABLE_PATH"]
+    if manager.policy() is not None:
+        agent_source = "dashboard"
+    elif load_policy(qtable_path).trained:
+        agent_source = "file"
+    else:
+        agent_source = "none"
+    page = render_template(
+        "index.html",
+        version=__version__,
+        agent_source=agent_source,
+        qtable_name=Path(qtable_path).name if qtable_path is not None else None,
+        training=_control_snapshot(manager),
+    )
+    return Response(page, mimetype="text/html", headers={"Cache-Control": "no-store"})
 
 
 @bp.get("/watch")
