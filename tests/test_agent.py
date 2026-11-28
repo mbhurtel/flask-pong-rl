@@ -137,6 +137,63 @@ def test_terminal_update_ignores_next_state():
     assert agent.q[(*agent.discretize(s), 0)] == pytest.approx(-0.5)
 
 
+def test_update_changes_only_the_updated_cell():
+    agent = QAgent(AgentConfig(alpha=0.5))
+    s = _state(x=0.1)
+    before = agent.q.copy()
+    agent.update(s, 2, 1.0, _state(x=0.9), done=False)
+    changed = np.argwhere(agent.q != before)
+    assert [tuple(int(i) for i in idx) for idx in changed] == [(*agent.discretize(s), 2)]
+
+
+def test_update_bootstraps_from_the_best_next_action():
+    agent = QAgent(AgentConfig(alpha=1.0, gamma=0.5))
+    s, s_next = _state(x=0.1), _state(x=0.9)
+    agent.q[agent.discretize(s_next)] = [6.0, -1.0, 0.0]
+    agent.update(s, 2, 0.0, s_next, done=False)
+    # alpha = 1 replaces the value with the target: 0 + 0.5 * max(6, -1, 0) = 3
+    assert agent.q[(*agent.discretize(s), 2)] == pytest.approx(3.0)
+
+
+def test_gamma_zero_ignores_the_future():
+    agent = QAgent(AgentConfig(alpha=1.0, gamma=0.0))
+    s, s_next = _state(x=0.1), _state(x=0.9)
+    agent.q[agent.discretize(s_next)] = [9.0, 9.0, 9.0]
+    agent.update(s, 0, 0.25, s_next, done=False)
+    assert agent.q[(*agent.discretize(s), 0)] == pytest.approx(0.25)
+
+
+def test_repeated_updates_converge_to_a_fixed_target():
+    agent = QAgent(AgentConfig(alpha=0.5))
+    s = _state()
+    errors = [agent.update(s, 1, 1.0, s, done=True) for _ in range(20)]
+    # Q_n = 1 - (1 - alpha)^n, and each TD error is half the one before it.
+    assert agent.q[(*agent.discretize(s), 1)] == pytest.approx(1 - 0.5**20)
+    assert errors[:3] == pytest.approx([1.0, 0.5, 0.25])
+
+
+def test_agent_learns_the_best_action_of_a_one_state_bandit():
+    agent = QAgent(AgentConfig(epsilon_start=1.0, epsilon_end=1.0), seed=3)
+    s = _state()
+    rewards = [0.0, -0.5, 1.0]  # action 2 is best
+    for _ in range(300):
+        action = agent.act(s)  # epsilon = 1: always explores
+        agent.update(s, action, rewards[action], s, done=True)
+    assert agent.act(s, greedy=True) == 2
+    assert np.argsort(agent.q[agent.discretize(s)]).tolist() == [1, 0, 2]
+
+
+def test_default_decay_reaches_the_floor_after_about_3000_episodes():
+    agent = QAgent()
+    episodes = 0
+    while agent.epsilon > agent.config.epsilon_end:
+        agent.decay_epsilon()
+        episodes += 1
+    # 0.999^n = 0.05 at n = ln(0.05) / ln(0.999), about 2994
+    assert episodes == math.ceil(math.log(0.05) / math.log(0.999))
+    assert 2900 < episodes < 3100
+
+
 def test_decay_epsilon_is_multiplicative():
     agent = QAgent(AgentConfig(epsilon_start=1.0, epsilon_end=0.0, epsilon_decay=0.5))
     assert [agent.decay_epsilon() for _ in range(3)] == pytest.approx([0.5, 0.25, 0.125])

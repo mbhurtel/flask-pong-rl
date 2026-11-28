@@ -32,6 +32,10 @@ def test_default_config_is_800_by_400():
         {"ball_speed": 20, "max_speed": 10},
         {"paddle_height": 500},
         {"max_bounce_deg": 90},
+        {"serve_angle_deg": -1},
+        {"paddle_margin": -1},
+        {"ball_radius": 200},  # the ball is as tall as the field
+        {"paddle_margin": 390},  # the two paddles meet in the middle
     ],
 )
 def test_invalid_config_is_rejected(overrides):
@@ -236,3 +240,36 @@ def test_same_seed_gives_same_trajectory():
 
 def test_different_seeds_give_different_trajectories():
     assert play(seed=1, ticks=200) != play(seed=2, ticks=200)
+
+
+# --- invariants under random play -------------------------------------------------------
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_random_play_keeps_the_state_inside_the_field(seed):
+    game = make_game(seed)
+    cfg = game.config
+    policy = random.Random(seed + 100)
+    half = cfg.paddle_height / 2
+    for _ in range(3000):
+        before = (game.score_left, game.score_right)
+        events = game.step(policy.choice((UP, STAY, DOWN)), policy.choice((UP, STAY, DOWN)))
+        assert cfg.ball_radius <= game.ball_y <= cfg.height - cfg.ball_radius
+        assert 0 <= game.ball_x <= cfg.width
+        for paddle_y in (game.left_y, game.right_y):
+            assert half <= paddle_y <= cfg.height - half
+        assert cfg.ball_speed <= game.ball_speed <= cfg.max_speed
+        assert math.hypot(game.ball_vx, game.ball_vy) == pytest.approx(game.ball_speed)
+        assert game.ball_vx != 0  # the ball always moves sideways
+        gained = (game.score_left - before[0], game.score_right - before[1])
+        assert gained == (int(events.point_left), int(events.point_right))
+        assert sum(gained) <= 1
+        assert not (events.hit_left and events.hit_right)
+
+
+def test_ball_without_horizontal_speed_never_hits_a_paddle():
+    game = make_game()
+    place_ball(game, contact_x(game, "left"), game.left_y, 0, 3)
+    events = game.step(STAY, STAY)
+    assert events == StepEvents()
+    assert (game.ball_x, game.ball_vx) == (contact_x(game, "left"), 0)
