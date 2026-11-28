@@ -140,8 +140,23 @@ class Game:
         elif self.ball_vx > 0:
             hit_right = self._hit_paddle(prev_x, prev_y, self.right_y, side=1)
 
+        # The ball's centre crossing an edge scores for the opposite side.
+        point_left = self.ball_x > self.config.width
+        point_right = self.ball_x < 0
+        if point_left:
+            self.score_left += 1
+        if point_right:
+            self.score_right += 1
+        if point_left or point_right:
+            self._serve()
+
         self.tick += 1
-        return StepEvents(hit_left=hit_left, hit_right=hit_right)
+        return StepEvents(
+            hit_left=hit_left,
+            hit_right=hit_right,
+            point_left=point_left,
+            point_right=point_right,
+        )
 
     def _move_paddle(self, paddle_y: float, action: int) -> float:
         cfg = self.config

@@ -1,4 +1,5 @@
 import json
+import math
 import random
 
 import pytest
@@ -179,3 +180,59 @@ def test_fast_ball_cannot_tunnel_through_paddle():
     assert start - 30 + game.config.ball_radius < game.config.paddle_margin
     assert game.step(STAY, STAY).hit_left
     assert game.ball_vx > 0
+
+
+# --- scoring ----------------------------------------------------------------------------
+
+
+def test_ball_past_left_edge_scores_for_right_and_reserves():
+    game = make_game()
+    place_ball(game, 2, 50, -5, 0)  # far from the centred left paddle
+    events = game.step(STAY, STAY)
+    assert events.point_right and not events.point_left
+    assert (game.score_left, game.score_right) == (0, 1)
+    assert (game.ball_x, game.ball_y) == (400, 200)
+    assert game.ball_speed == game.config.ball_speed
+
+
+def test_ball_past_right_edge_scores_for_left():
+    game = make_game()
+    place_ball(game, game.config.width - 2, 50, 5, 0)
+    events = game.step(STAY, STAY)
+    assert events.point_left and not events.point_right
+    assert (game.score_left, game.score_right) == (1, 0)
+
+
+def test_serve_goes_toward_both_sides_and_respects_serve_angle():
+    game = make_game(seed=123)
+    max_slope = math.tan(math.radians(game.config.serve_angle_deg))
+    directions = set()
+    for _ in range(50):
+        game.reset()
+        directions.add(game.ball_vx > 0)
+        assert abs(game.ball_vy / game.ball_vx) <= max_slope + 1e-9
+        assert math.hypot(game.ball_vx, game.ball_vy) == pytest.approx(game.config.ball_speed)
+    assert directions == {True, False}
+
+
+# --- determinism ------------------------------------------------------------------------
+
+
+def play(seed: int, ticks: int = 3000) -> list[dict]:
+    game = make_game(seed)
+    policy = random.Random(seed + 1)  # scripted random actions, also seeded
+    frames = []
+    for _ in range(ticks):
+        game.step(policy.choice((UP, STAY, DOWN)), policy.choice((UP, STAY, DOWN)))
+        frames.append(game.to_dict())
+    return frames
+
+
+def test_same_seed_gives_same_trajectory():
+    first = play(seed=7)
+    assert first == play(seed=7)
+    assert first[-1]["score"]["left"] + first[-1]["score"]["right"] > 0  # points were played
+
+
+def test_different_seeds_give_different_trajectories():
+    assert play(seed=1, ticks=200) != play(seed=2, ticks=200)
