@@ -1,0 +1,128 @@
+"""Gym-style environment: the agent plays the left paddle against the scripted bot.
+
+:class:`PongEnv` wraps :class:`pong_rl.engine.Game` and :class:`pong_rl.bot.ScriptedBot`
+behind ``reset()`` / ``step(action)``. One episode is one point, which keeps credit
+assignment short for tabular Q-learning.
+
+Rewards:
+    * ``+1`` when the agent returns the ball.
+    * ``-1`` when the agent misses; the episode ends.
+    * ``0`` when the agent scores; the episode ends.
+    * The episode is also cut off at ``max_steps`` (reward ``0``).
+
+``info["event"]`` says which of these ended the episode, so a truncation at ``max_steps`` can
+be told apart from a real ending.
+"""
+
+from __future__ import annotations
+
+import random
+from typing import Any
+
+from pong_rl.bot import BotProfile, ScriptedBot
+from pong_rl.engine import DOWN, STAY, UP, Game, GameConfig
+
+ACTIONS = (UP, STAY, DOWN)  # index is the agent action: 0 up, 1 stay, 2 down
+N_ACTIONS = len(ACTIONS)
+
+State = tuple[float, float, float, float, float]
+
+
+class PongEnv:
+    """The agent (left paddle) against a :class:`ScriptedBot` (right paddle).
+
+    Args:
+        game_config: field parameters; defaults to :class:`GameConfig`.
+        bot_difficulty: a key of :data:`pong_rl.bot.DIFFICULTIES` or a custom
+            :class:`BotProfile`.
+        seed: seeds every source of randomness. Episodes after one :meth:`reset` carry on
+            the same streams, so they differ from each other but the sequence is reproducible.
+        max_steps: an episode is cut off after this many steps.
+
+    Call :meth:`reset` before the first :meth:`step` and after every episode.
+    """
+
+    def __init__(
+        self,
+        game_config: GameConfig | None = None,
+        bot_difficulty: str | BotProfile = "medium",
+        seed: int = 0,
+        max_steps: int = 5000,
+    ) -> None:
+        if max_steps < 1:
+            raise ValueError("max_steps must be at least 1")
+        self.config = game_config or GameConfig()
+        self.max_steps = max_steps
+        game_rng, bot_rng = self._make_rngs(seed)
+        self.game = Game(game_rng, self.config)
+        self.bot = ScriptedBot(bot_difficulty, bot_rng, self.config)
+        self._steps = 0
+        self._rally = 0
+        self._done = True  # no episode is running until reset()
+
+    @staticmethod
+    def _make_rngs(seed: int) -> tuple[random.Random, random.Random]:
+        """Separate game and bot streams, both derived from one seed."""
+        master = random.Random(seed)
+        return random.Random(master.getrandbits(64)), random.Random(master.getrandbits(64))
+
+    def reset(self, seed: int | None = None) -> State:
+        """Start a new episode (a fresh serve) and return its first state.
+
+        With ``seed``, re-seed the game and the bot first.
+        """
+        if seed is not None:
+            self.game.rng, self.bot.rng = self._make_rngs(seed)
+        self.game.reset()
+        self.bot.reset()
+        self._steps = 0
+        self._rally = 0
+        self._done = False
+        return self._state()
+
+    def step(self, action: int) -> tuple[State, float, bool, dict[str, Any]]:
+        """Advance one tick with the agent's action (0 up, 1 stay, 2 down).
+
+        Returns ``(state, reward, done, info)``. After a point the engine serves the next ball
+        within the same tick, so the state returned with ``done=True`` is that new serve. It is
+        never bootstrapped from, so this does not affect learning.
+        """
+        if self._done:
+            raise RuntimeError("the episode is over; call reset() first")
+        if action not in range(N_ACTIONS):
+            raise ValueError(f"action must be in range({N_ACTIONS}), got {action!r}")
+
+        bot_action = self.bot.act(self.game.to_dict())
+        events = self.game.step(ACTIONS[action], bot_action)
+        self._steps += 1
+        self._rally += events.hit_left + events.hit_right
+
+        reward = 0.0
+        event = None
+        if events.hit_left:
+            reward = 1.0
+        if events.point_right:
+            reward, event = -1.0, "miss"
+        elif events.point_left:
+            event = "point"
+        elif self._steps >= self.max_steps:
+            event = "max_steps"
+
+        self._done = event is not None
+        info = {"rally": self._rally, "steps": self._steps, "event": event}
+        return self._state(), reward, self._done, info
+
+    def frame(self) -> dict[str, Any]:
+        """The current engine frame, for viewers."""
+        return self.game.to_dict()
+
+    def _state(self) -> State:
+        """(ball_x, ball_y, ball_vx, ball_vy, paddle_y), positions in [0, 1], speeds in [-1, 1]."""
+        cfg, g = self.config, self.game
+        return (
+            g.ball_x / cfg.width,
+            g.ball_y / cfg.height,
+            g.ball_vx / cfg.max_speed,
+            g.ball_vy / cfg.max_speed,
+            g.left_y / cfg.height,
+        )

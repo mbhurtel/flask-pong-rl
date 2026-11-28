@@ -1,0 +1,106 @@
+import pytest
+
+from pong_rl.env import N_ACTIONS, PongEnv
+
+UP, STAY, DOWN = 0, 1, 2
+
+
+def make_env(**kwargs) -> PongEnv:
+    env = PongEnv(seed=0, **kwargs)
+    env.reset()
+    return env
+
+
+def place_ball(env: PongEnv, x: float, y: float, vx: float, vy: float = 0.0) -> None:
+    g = env.game
+    g.ball_x, g.ball_y, g.ball_vx, g.ball_vy = x, y, vx, vy
+    g.ball_speed = abs(vx)
+
+
+def run_until_event(env: PongEnv, action: int = STAY, limit: int = 100):
+    """Step until the reward is non-zero or the episode ends; return that step's result."""
+    for _ in range(limit):
+        result = env.step(action)
+        _, reward, done, _ = result
+        if reward != 0 or done:
+            return result
+    raise AssertionError("nothing happened")
+
+
+def test_reset_returns_normalised_state():
+    state = PongEnv(seed=0).reset()
+    assert len(state) == 5
+    assert all(isinstance(v, float) for v in state)
+    ball_x, ball_y, vx, vy, paddle_y = state
+    for v in (ball_x, ball_y, paddle_y):
+        assert 0 <= v <= 1
+    for v in (vx, vy):
+        assert -1 <= v <= 1
+
+
+def test_actions_move_the_left_paddle():
+    env = make_env()
+    start = env.game.left_y
+    env.step(UP)
+    assert env.game.left_y < start
+    env.step(DOWN)
+    assert env.game.left_y == start
+    env.step(STAY)
+    assert env.game.left_y == start
+    with pytest.raises(ValueError):
+        env.step(N_ACTIONS)
+
+
+def test_return_rewards_plus_one():
+    env = make_env()
+    place_ball(env, x=50.0, y=env.game.left_y, vx=-5.0)
+    _, reward, done, info = run_until_event(env)
+    assert reward == 1.0
+    assert not done
+    assert info["rally"] == 1
+    assert info["event"] is None
+
+
+def test_miss_rewards_minus_one_and_ends():
+    env = make_env()
+    env.game.left_y = env.config.paddle_height / 2  # paddle at the very top
+    place_ball(env, x=50.0, y=350.0, vx=-5.0)
+    _, reward, done, info = run_until_event(env)
+    assert reward == -1.0
+    assert done
+    assert info["event"] == "miss"
+
+
+def test_agent_point_ends_with_zero_reward():
+    env = make_env(bot_difficulty="hard")
+    env.game.right_y = env.config.height - env.config.paddle_height / 2  # bot at the bottom
+    place_ball(env, x=750.0, y=50.0, vx=5.0)
+    for _ in range(100):
+        _, reward, done, info = env.step(STAY)
+        if done:
+            break
+    assert done
+    assert reward == 0.0
+    assert info["event"] == "point"
+
+
+def test_max_steps_truncates():
+    env = make_env(max_steps=3)
+    results = [env.step(STAY) for _ in range(3)]
+    assert [done for _, _, done, _ in results] == [False, False, True]
+    assert results[-1][3] == {"rally": 0, "steps": 3, "event": "max_steps"}
+
+
+def test_step_after_done_raises():
+    env = PongEnv(seed=0)
+    with pytest.raises(RuntimeError):
+        env.step(STAY)  # before the first reset
+    env = make_env(max_steps=1)
+    env.step(STAY)
+    with pytest.raises(RuntimeError):
+        env.step(STAY)
+
+
+def test_rejects_bad_max_steps():
+    with pytest.raises(ValueError):
+        PongEnv(max_steps=0)
