@@ -29,6 +29,27 @@ test(env): cover rewards and episode termination
 ci: add GitHub Actions workflow with training smoke test
 ```
 
+## Before you write code: approval gate
+
+Every commit that is part of an issue's plan needs the maintainer's approval **before**
+implementation (see AGENTS.md, workflow step 4). Present the proposal in this form, then stop and
+wait:
+
+```markdown
+### Proposed commit <k>/<total>: `<type>(<scope>): <summary>`
+**Files:** <paths to create or change>
+**Implementation:** <key functions/classes/endpoints with signatures; main logic in a few bullets>
+**Design choices:** <constants, algorithms, trade-offs, alternatives considered>
+**Tests:** <test names and what they assert>
+**Verify:** <commands and expected result>
+
+Approve, or tell me what to change.
+```
+
+Only "approve", "go", "yes" or an equally clear go-ahead counts. If the reply proposes changes,
+fold them in, show the revised proposal, and wait again. Do not combine the next step's work into
+this commit.
+
 ## Steps
 
 1. Look before staging: `git status --short` and `git diff`.

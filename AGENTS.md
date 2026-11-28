@@ -31,8 +31,22 @@ python -m venv .venv
    git switch main && git pull --ff-only
    git switch -c feat/<N>-<short-slug>      # e.g. feat/2-game-engine
    ```
-4. **Commit following the plan**, one commit per plan item, using the
-   [`git-commit`](.claude/skills/git-commit/SKILL.md) skill. If the plan has to change, update the
+4. **Commit following the plan, one approved step at a time.** For each plan item:
+   1. **Propose** how you will implement it, before you write any code for it:
+      - the commit message (`type(scope): summary`)
+      - the files to create or change
+      - the key functions, classes or endpoints, with their signatures
+      - design choices and their trade-offs (constants, algorithms, data shapes)
+      - the tests that will cover it
+      - how to verify it (commands to run, expected output)
+   2. **Wait** for the maintainer to approve. They may approve as-is, change details, reorder or
+      split the step, or reject it. Revise and propose again until they approve. Never start
+      coding a step on your own initiative, even if the previous step was approved.
+   3. **Implement** exactly the approved proposal, then commit with the
+      [`git-commit`](.claude/skills/git-commit/SKILL.md) skill.
+   4. **Report** the short hash, what changed and the check results, then propose the next step.
+
+   If an approved change alters the commit plan (a step added, dropped or merged), update the
    issue comment and say why.
 5. **Check locally** before pushing:
    ```bash
