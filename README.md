@@ -96,8 +96,8 @@ chart library or CDN.
 
 | Endpoint | Does |
 | --- | --- |
-| `POST /train/start` | JSON body `{"episodes": 3000, "difficulty": "medium", "seed": 0}`, every key optional. Returns 202 with the status, 400 for a bad body (episodes 1 to 20,000, seed 0 to 2^32 - 1) and 409 while a run is active. |
-| `POST /train/stop` | Asks the active run to stop; `stopping` says whether there was one. |
+| `POST /train/start` | JSON body `{"episodes": 3000, "difficulty": "medium", "seed": 0}`, every key optional. Returns 202 with the status (without the history), 400 for a bad body (episodes 1 to 20,000, seed 0 to 2^32 - 1) and 409 while a run is active. |
+| `POST /train/stop` | Asks the active run to stop; `stopping` says whether there was one. Returns the status without the history. |
 | `GET /train/status` | Status, params, last episode and the metric history (the last 2,000 episodes). |
 | `GET /train/stream` | Server-Sent Events: the full history first, then only the new points about twice a second. |
 

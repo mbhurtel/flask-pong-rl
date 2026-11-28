@@ -129,6 +129,14 @@ def _int_in(value: object, low: int, high: int) -> bool:
     return not isinstance(value, bool) and isinstance(value, int) and low <= value <= high
 
 
+def _control_snapshot(manager: TrainingManager) -> dict:
+    """The snapshot without its history: the control endpoints answer with the status only,
+    and the history (up to MAX_HISTORY points) comes from /train/status or /train/stream."""
+    snapshot = manager.snapshot()
+    del snapshot["history"]
+    return snapshot
+
+
 def _parse_training_params(body: object) -> TrainingParams | str:
     """Validate a /train/start body; return the params or an error message."""
     if body is None:
@@ -182,8 +190,9 @@ def train_start() -> tuple[Response, int]:
     manager = _manager()
     if not manager.start(params):
         # The snapshot's own "error" (about a failed run) is None while a run is active.
-        return jsonify({**manager.snapshot(), "error": "a training run is already active"}), 409
-    return jsonify(manager.snapshot()), 202
+        snapshot = {**_control_snapshot(manager), "error": "a training run is already active"}
+        return jsonify(snapshot), 409
+    return jsonify(_control_snapshot(manager)), 202
 
 
 @bp.post("/train/stop")
@@ -192,7 +201,7 @@ def train_stop() -> Response | tuple[Response, int]:
         return refused
     manager = _manager()
     stopping = manager.stop()
-    return jsonify(stopping=stopping, **manager.snapshot())
+    return jsonify(stopping=stopping, **_control_snapshot(manager))
 
 
 @bp.get("/train/status")

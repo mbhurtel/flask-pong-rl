@@ -316,6 +316,7 @@ def test_start_returns_202_and_runs_to_the_end(client, app):
     response = client.post("/train/start", json={"episodes": 10, "difficulty": "easy", "seed": 3})
     assert response.status_code == 202
     assert response.get_json()["params"] == {"episodes": 10, "difficulty": "easy", "seed": 3}
+    assert "history" not in response.get_json()  # only /train/status and the stream send it
     snapshot = finish_run_status(client, app)
     assert snapshot["status"] == "finished"
     assert len(snapshot["history"]) == 10
@@ -365,6 +366,7 @@ def test_second_start_while_running_returns_409(client):
     assert "error" in body
     assert body["status"] == "running"
     assert body["params"]["episodes"] == LONG_RUN
+    assert "history" not in body
 
 
 def test_stop_ends_a_running_run(client, app):
@@ -372,6 +374,7 @@ def test_stop_ends_a_running_run(client, app):
     response = client.post("/train/stop", json={})
     assert response.status_code == 200
     assert response.get_json()["stopping"] is True
+    assert "history" not in response.get_json()
     snapshot = finish_run_status(client, app)
     assert snapshot["status"] == "stopped"
     assert snapshot["episode"] < LONG_RUN

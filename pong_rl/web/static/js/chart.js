@@ -67,9 +67,14 @@
     }
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
+    let lastLabel = null;
     for (let i = 0; i <= X_TICKS; i++) {
       const episode = Math.round(firstEpisode + ((lastEpisode - firstEpisode) * i) / X_TICKS);
-      ctx.fillText(String(episode), toX(episode), height - PAD.bottom + 6);
+      if (episode !== lastLabel) {
+        // Short runs round several ticks to the same episode: label it once.
+        ctx.fillText(String(episode), toX(episode), height - PAD.bottom + 6);
+        lastLabel = episode;
+      }
     }
 
     // The line itself.
