@@ -783,6 +783,47 @@ def test_create_app_rejects_bad_play_config(key, value):
 
 def test_sse_frames_stops_when_no_longer_alive():
     match = Match(Policy.untrained(), "easy", seed=0)
-    alive = iter([True, True, False])
-    frames = list(sse_frames(match, 1000, sleep=lambda _: None, alive=lambda: next(alive)))
-    assert len(frames) == 2
+    alive = {"value": True}
+    frames = sse_frames(match, 1000, sleep=lambda _: None, alive=lambda: alive["value"])
+    next(frames)
+    next(frames)
+    assert match.game.tick == TICKS_PER_FRAME
+    alive["value"] = False  # e.g. a newer stream took over while this one waited at the yield
+    with pytest.raises(StopIteration):
+        next(frames)
+    assert match.game.tick == TICKS_PER_FRAME  # not stepped once it stopped being alive
+
+
+def test_a_superseded_stream_never_steps_the_game(fast_client):
+    session_id = start_play(fast_client)
+    old = fast_client.get(f"/play/stream?session={session_id}")
+    old_events = iter(old.response)
+    next(old_events)
+    new = fast_client.get(f"/play/stream?session={session_id}")
+    new_events = iter(new.response)
+    try:
+        assert frame_of(next(new_events))["tick"] == 0
+        with pytest.raises(StopIteration):
+            next(old_events)
+        assert frame_of(next(new_events))["tick"] == TICKS_PER_FRAME
+    finally:
+        old.close()
+        new.close()
+
+
+def test_stream_ends_when_its_session_expires():
+    clock = {"now": 0.0}
+    app = create_app({"TESTING": True, "STREAM_FPS": 1000})
+    app.extensions[PLAY_KEY] = PlayRegistry(idle_timeout=60, clock=lambda: clock["now"])
+    client = app.test_client()
+    session_id = start_play(client)
+    response = client.get(f"/play/stream?session={session_id}")
+    events = iter(response.response)
+    try:
+        next(events)
+        clock["now"] = 61  # the client stalled at the yield for longer than the timeout
+        with pytest.raises(StopIteration):
+            next(events)
+    finally:
+        response.close()
+    assert len(play_registry(client)) == 0

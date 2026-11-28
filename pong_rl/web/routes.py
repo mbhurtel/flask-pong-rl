@@ -115,7 +115,11 @@ def sse_frames(
 
     Frames are scheduled on a fixed deadline, so the rate does not drift with the time spent
     simulating. If the generator falls behind (a slow client), it waits one interval from now
-    instead of sending a burst to catch up. The stream ends as soon as ``alive()`` is false.
+    instead of sending a burst to catch up.
+
+    ``alive()`` is checked before every frame and again right after each ``yield``, before
+    the match is stepped: the generator may have waited on the client at the ``yield`` for a
+    long time, and a stream that is no longer alive must not advance the match even once.
     """
     interval = 1.0 / fps
     sent = 0
@@ -124,6 +128,8 @@ def sse_frames(
         while alive():
             sent += 1  # counted when handed over: a disconnect raises at the yield
             yield f"data: {json.dumps(match.frame(), separators=(',', ':'))}\n\n"
+            if not alive():
+                break
             for _ in range(ticks_per_frame):
                 match.step()
             deadline += interval
@@ -323,15 +329,18 @@ def play() -> Response | tuple[Response, int]:
 
 @bp.get("/play/stream")
 def play_stream() -> Response | tuple[Response, int]:
-    session = _play_registry().get(request.args.get("session", ""))
+    registry = _play_registry()  # looked up now: the generator runs after the request context
+    session = registry.get(request.args.get("session", ""))
     if session is None:
         return _not_found("unknown or expired play session")
     stream_id = session.attach_stream()
-    frames = sse_frames(
-        session,
-        current_app.config["STREAM_FPS"],
-        alive=lambda: session.is_current_stream(stream_id),
-    )
+
+    def alive() -> bool:
+        # Ends the stream when a newer one took over, or when the session expired while this
+        # stream was stuck on a stalled client (POST /input could no longer reach it).
+        return session.is_current_stream(stream_id) and registry.get(session.session_id) is session
+
+    frames = sse_frames(session, current_app.config["STREAM_FPS"], alive=alive)
     return Response(frames, mimetype="text/event-stream", headers=SSE_HEADERS)
 
 

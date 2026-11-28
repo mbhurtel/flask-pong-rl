@@ -12,7 +12,8 @@
     scoreRight: document.getElementById("score-right"),
     rally: document.getElementById("rally"),
   };
-  // event.code names the physical key, so Shift or Caps Lock (W vs. w) cannot leave a key stuck.
+  // event.code names the physical key, so Shift or Caps Lock (W vs. w) cannot leave a key
+  // stuck.
   const KEYS = { KeyW: "up", ArrowUp: "up", KeyS: "down", ArrowDown: "down" };
 
   // Keys currently down, oldest first: the last one pressed decides the direction, so
