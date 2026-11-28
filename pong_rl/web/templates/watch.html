@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Watch: agent vs. bot · flask-pong-rl</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 1rem;
+        font-family: system-ui, sans-serif;
+        background: #111;
+        color: #eee;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.75rem;
+      }
+      h1 { margin: 0; font-size: 1.4rem; }
+      a { color: #4fc3f7; }
+      .hud {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 0.5rem 1.5rem;
+        font-variant-numeric: tabular-nums;
+      }
+      .hud strong { color: #fff; }
+      #status { color: #999; }
+      canvas {
+        width: 100%;
+        max-width: 800px;
+        aspect-ratio: 2 / 1;
+        background: #000;
+        border: 1px solid #333;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Agent vs. bot</h1>
+    <div class="hud">
+      <span>Score <strong id="score-left">0</strong> : <strong id="score-right">0</strong></span>
+      <span>Rally <strong id="rally">0</strong></span>
+      <span>Agent <strong id="agent">-</strong></span>
+      <label>Bot
+        <select id="difficulty">
+          {% for difficulty in difficulties %}
+          <option value="{{ difficulty }}"{% if difficulty == default_difficulty %} selected{% endif %}>{{ difficulty }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <span id="status">connecting</span>
+    </div>
+    <canvas id="field" width="800" height="400" data-stream-url="{{ url_for('main.stream') }}"
+            aria-label="Game field: the agent plays the left paddle, the bot the right one"></canvas>
+    <p>Left: the Q-learning agent. Right: the scripted bot. <a href="{{ url_for('main.index') }}">Home</a></p>
+    <script src="{{ url_for('static', filename='js/render.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/watch.js') }}"></script>
+  </body>
+</html>
