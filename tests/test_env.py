@@ -1,3 +1,5 @@
+import random
+
 import pytest
 
 from pong_rl.env import N_ACTIONS, PongEnv
@@ -157,3 +159,47 @@ def test_terminal_rewards_are_not_shaped():
 def test_rejects_negative_shaping():
     with pytest.raises(ValueError):
         PongEnv(shaping=-0.1)
+
+
+def rollout(env: PongEnv, n_episodes: int = 3, action_seed: int = 1, seed=None) -> list[list]:
+    """Play full episodes with seeded random actions; return each episode's step results.
+
+    ``seed`` is passed to the first reset only, so later episodes carry on the stream.
+    """
+    actions = random.Random(action_seed)
+    episodes = []
+    for i in range(n_episodes):
+        steps = [env.reset(seed=seed if i == 0 else None)]
+        done = False
+        while not done:
+            result = env.step(actions.randrange(N_ACTIONS))
+            steps.append(result)
+            done = result[2]
+        episodes.append(steps)
+    return episodes
+
+
+def test_same_seed_gives_identical_episodes():
+    a = rollout(PongEnv(bot_difficulty="hard", seed=7, max_steps=2000))
+    b = rollout(PongEnv(bot_difficulty="hard", seed=7, max_steps=2000))
+    assert a == b
+
+
+def test_reset_with_seed_replays_the_episode():
+    env = PongEnv(seed=3, max_steps=2000)
+    rollout(env, n_episodes=2)  # play a while so the streams have moved on
+    replay = rollout(env, seed=5)
+    fresh = rollout(PongEnv(seed=5, max_steps=2000))
+    assert replay == fresh
+
+
+def test_different_seeds_give_different_episodes():
+    a = rollout(PongEnv(seed=0, max_steps=2000))
+    b = rollout(PongEnv(seed=1, max_steps=2000))
+    assert a != b
+
+
+def test_episodes_continue_the_stream():
+    first, second = rollout(PongEnv(bot_difficulty="hard", seed=7, max_steps=2000), n_episodes=2)
+    assert first[0] != second[0]  # a new serve, not a replay of the first episode
+    assert first != second
