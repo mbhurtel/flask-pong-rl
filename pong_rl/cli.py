@@ -61,8 +61,8 @@ def _int_at_least(minimum: int):
     return parse
 
 
-def _output_file(value: str) -> Path:
-    """Argparse type for a file to write; an existing directory is rejected up front."""
+def _file_path(value: str) -> Path:
+    """Argparse type for a file path; an existing directory is rejected up front."""
     path = Path(value)
     if path.is_dir():
         raise argparse.ArgumentTypeError(f"is a directory: {value!r}")
@@ -105,7 +105,15 @@ def cmd_train(args: argparse.Namespace) -> int:
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
-    app = create_app()
+    app = create_app({"QTABLE_PATH": args.qtable})
+    if args.qtable.is_file():
+        print(f"the viewer plays with the Q-table at {args.qtable}")
+    else:
+        # Each /stream request looks again, so a table trained later is picked up.
+        print(
+            f"no Q-table at {args.qtable}: the viewer uses an untrained agent until one is saved "
+            "there (pong-rl train)"
+        )
     # debug stays off: the Werkzeug debugger allows remote code execution.
     app.run(host=args.host, port=args.port, debug=False, threaded=True)
     return 0
@@ -139,12 +147,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     train_parser.add_argument(
         "--out",
-        type=_output_file,
+        type=_file_path,
         default=Path("qtable.npz"),
         help="where to save the Q-table (default: %(default)s)",
     )
     train_parser.add_argument(
-        "--log", type=_output_file, default=None, help="also write one JSON line per episode here"
+        "--log", type=_file_path, default=None, help="also write one JSON line per episode here"
     )
     train_parser.add_argument(
         "--log-every",
@@ -166,6 +174,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     serve.add_argument(
         "--port", type=_port, default=5000, help="port to bind (default: %(default)s)"
+    )
+    serve.add_argument(
+        "--qtable",
+        type=_file_path,
+        default=Path("qtable.npz"),
+        help="Q-table the viewer's agent plays with (default: %(default)s, the file train writes)",
     )
     serve.set_defaults(func=cmd_serve)
 

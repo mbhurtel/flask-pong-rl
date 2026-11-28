@@ -27,7 +27,7 @@ pong-rl = "pong_rl.cli:main"
 include = ["pong_rl*"]
 
 [tool.setuptools.package-data]
-"pong_rl.web" = ["templates/*.html"]
+"pong_rl.web" = ["templates/*.html", "static/js/*.js"]
 
 [tool.setuptools.dynamic]
 version = { attr = "pong_rl.__version__" }

@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -16,6 +17,13 @@ def run_calls(monkeypatch):
     calls = []
     monkeypatch.setattr(Flask, "run", lambda self, **kwargs: calls.append(kwargs))
     return calls
+
+
+@pytest.fixture
+def served_apps(monkeypatch):
+    apps = []
+    monkeypatch.setattr(Flask, "run", lambda self, **kwargs: apps.append(self))
+    return apps
 
 
 def run_train(tmp_path, *extra, name="run"):
@@ -93,6 +101,33 @@ def test_serve_defaults(run_calls):
 def test_serve_custom_host_and_port(run_calls):
     assert main(["serve", "--host", "0.0.0.0", "--port", "8080"]) == 0
     assert run_calls == [{"host": "0.0.0.0", "port": 8080, "debug": False, "threaded": True}]
+
+
+def test_serve_defaults_to_the_train_output(served_apps, capsys, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert main(["serve"]) == 0
+    (app,) = served_apps
+    assert app.config["QTABLE_PATH"] == Path("qtable.npz")
+    assert "untrained agent" in capsys.readouterr().out
+
+
+def test_serve_with_a_qtable(served_apps, capsys, tmp_path):
+    path = tmp_path / "hard.npz"
+    QAgent(seed=0).save(path)
+    assert main(["serve", "--qtable", str(path)]) == 0
+    (app,) = served_apps
+    assert app.config["QTABLE_PATH"] == path
+    assert f"plays with the Q-table at {path}" in capsys.readouterr().out
+    response = app.test_client().get("/stream")
+    assert b'"agent":"trained"' in next(iter(response.response))
+    response.close()
+
+
+def test_serve_rejects_a_directory_as_qtable(tmp_path, run_calls):
+    with pytest.raises(SystemExit) as excinfo:
+        main(["serve", "--qtable", str(tmp_path)])
+    assert excinfo.value.code == 2
+    assert run_calls == []
 
 
 @pytest.mark.parametrize("port", ["0", "65536", "abc"])
