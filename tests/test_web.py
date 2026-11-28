@@ -840,6 +840,28 @@ def test_index_shows_a_running_run(client, app):
     assert "of 20000" in status
 
 
+def test_index_shows_a_stopped_run(client, app):
+    assert client.post("/train/start", json={"episodes": 20_000}).status_code == 202
+    client.post("/train/stop", json={})
+    assert manager_of(app).wait(10.0)
+    assert "<strong>stopped</strong> after" in training_status(client)
+
+
+def test_index_shows_why_a_run_failed(client, app, monkeypatch):
+    def broken_train(*args, **kwargs):
+        raise RuntimeError("boom <b>")
+
+    monkeypatch.setattr("pong_rl.manager.train", broken_train)
+    finish_run(client, app, episodes=5, difficulty="easy")
+    status = training_status(client)
+    assert "<strong>error</strong>" in status
+    assert "boom &lt;b&gt;" in status  # the message is shown, and escaped
+
+
+def test_index_is_not_cached(client):
+    assert client.get("/").headers["Cache-Control"] == "no-store"
+
+
 def test_play_script_is_served(client):
     response = client.get("/static/js/play.js")
     assert response.status_code == 200

@@ -48,11 +48,13 @@ SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
 @bp.get("/")
-def index() -> str:
+def index() -> Response:
     """The home page, with where the agent comes from and the training status.
 
     It only reads: the manager's policy and a history-free snapshot, and the Q-table file in
     the same order as :func:`_current_policy`, so the page names the agent new games will use.
+    The status is fixed when the page renders, so it is sent with ``no-store``: going back to
+    the page renders it again instead of showing a stale cached copy.
     """
     manager = _manager()
     qtable_path = current_app.config["QTABLE_PATH"]
@@ -62,13 +64,14 @@ def index() -> str:
         agent_source = "file"
     else:
         agent_source = "none"
-    return render_template(
+    page = render_template(
         "index.html",
         version=__version__,
         agent_source=agent_source,
         qtable_name=Path(qtable_path).name if qtable_path is not None else None,
         training=_control_snapshot(manager),
     )
+    return Response(page, mimetype="text/html", headers={"Cache-Control": "no-store"})
 
 
 @bp.get("/watch")

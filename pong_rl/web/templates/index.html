@@ -147,6 +147,8 @@
           <strong>running</strong>, episode {{ training.episode }} of {{ training.params.episodes }}
           {% elif training.status == "idle" %}
           <strong>idle</strong>, no run since the server started
+          {% elif training.status == "error" %}
+          <strong>error</strong> after {{ training.episode }} episodes: {{ training.error }}
           {% else %}
           <strong>{{ training.status }}</strong> after {{ training.episode }} episodes
           {% endif %}
