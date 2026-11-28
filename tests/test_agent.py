@@ -113,3 +113,36 @@ def test_same_seed_gives_same_actions():
 
 def test_act_returns_python_int():
     assert type(QAgent().act(_state())) is int
+
+
+def test_update_matches_hand_computed_bellman_step():
+    agent = QAgent(AgentConfig(alpha=0.5, gamma=0.9))
+    s, s_next = _state(x=0.1), _state(x=0.9)
+    agent.q[agent.discretize(s)] = [0.0, 2.0, 0.0]
+    agent.q[agent.discretize(s_next)] = [1.0, 4.0, -3.0]
+    # target = 1 + 0.9 * 4 = 4.6; error = 4.6 - 2 = 2.6; new = 2 + 0.5 * 2.6 = 3.3
+    td_error = agent.update(s, 1, 1.0, s_next, done=False)
+    assert td_error == pytest.approx(2.6)
+    assert agent.q[(*agent.discretize(s), 1)] == pytest.approx(3.3)
+    assert list(agent.q[agent.discretize(s)]) == pytest.approx([0.0, 3.3, 0.0])
+
+
+def test_terminal_update_ignores_next_state():
+    agent = QAgent(AgentConfig(alpha=0.5, gamma=0.9))
+    s, s_next = _state(x=0.1), _state(x=0.9)
+    agent.q[agent.discretize(s_next)] = [100.0, 100.0, 100.0]
+    agent.update(s, 0, -1.0, s_next, done=True)
+    # target = -1; new = 0 + 0.5 * (-1 - 0) = -0.5
+    assert agent.q[(*agent.discretize(s), 0)] == pytest.approx(-0.5)
+
+
+def test_decay_epsilon_is_multiplicative():
+    agent = QAgent(AgentConfig(epsilon_start=1.0, epsilon_end=0.0, epsilon_decay=0.5))
+    assert [agent.decay_epsilon() for _ in range(3)] == pytest.approx([0.5, 0.25, 0.125])
+
+
+def test_decay_epsilon_is_floored_at_epsilon_end():
+    agent = QAgent(AgentConfig(epsilon_start=1.0, epsilon_end=0.2, epsilon_decay=0.5))
+    for _ in range(10):
+        agent.decay_epsilon()
+    assert agent.epsilon == 0.2

@@ -111,3 +111,30 @@ class QAgent:
         values = self.q[self.discretize(state)]
         best = np.flatnonzero(values == values.max())
         return int(best[0]) if best.size == 1 else int(self.rng.choice(best))
+
+    def update(
+        self,
+        s: tuple[float, ...],
+        a: int,
+        r: float,
+        s_next: tuple[float, ...],
+        done: bool,
+    ) -> float:
+        """One Q-learning step; returns the TD error.
+
+        ``Q[s, a] += alpha * (r + gamma * max Q[s'] * (1 - done) - Q[s, a])``. On a terminal
+        step the next state is ignored, since nothing follows it.
+        """
+        idx = (*self.discretize(s), a)
+        future = 0.0 if done else float(self.q[self.discretize(s_next)].max())
+        td_error = r + self.config.gamma * future - float(self.q[idx])
+        self.q[idx] += self.config.alpha * td_error
+        return td_error
+
+    def decay_epsilon(self) -> float:
+        """Shrink epsilon by ``epsilon_decay``, floored at ``epsilon_end``.
+
+        Call once per episode; returns the new epsilon.
+        """
+        self.epsilon = max(self.config.epsilon_end, self.epsilon * self.config.epsilon_decay)
+        return self.epsilon
