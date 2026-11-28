@@ -1,10 +1,14 @@
-"""HTTP routes for the viewer.
+"""HTTP routes for the viewer and the training dashboard.
 
 ``/stream`` is a Server-Sent Events endpoint. Each client gets its own :class:`Match`, so
 viewers never share game state; only the read-only Q-table snapshot is shared. The generator
 yields one ``data: {json}`` event per frame and sleeps between frames. When the client goes
 away, the WSGI server closes the generator, which raises ``GeneratorExit`` at the ``yield``
 and ends it cleanly.
+
+The ``/train/*`` routes control the app's :class:`TrainingManager`. They never touch training
+state directly: they send commands (start, stop) and read copies (:meth:`snapshot`), and
+``/train/stream`` holds the manager's lock only inside ``snapshot()``, never while it sleeps.
 """
 
 from __future__ import annotations
@@ -18,7 +22,8 @@ from flask import Blueprint, Response, current_app, jsonify, render_template, re
 
 from pong_rl import __version__
 from pong_rl.bot import DIFFICULTIES
-from pong_rl.match import Match, load_policy
+from pong_rl.manager import TrainingManager, TrainingParams
+from pong_rl.match import Match, Policy, load_policy
 
 bp = Blueprint("main", __name__)
 logger = logging.getLogger(__name__)
@@ -26,6 +31,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_DIFFICULTY = "medium"
 TICKS_PER_FRAME = 2  # 30 FPS x 2 ticks = 60 engine ticks per second
 MAX_SEED = 2**32 - 1
+MANAGER_KEY = "training_manager"  # where create_app keeps the app's TrainingManager
+TRAIN_DEFAULTS = {"episodes": 3000, "difficulty": DEFAULT_DIFFICULTY, "seed": 0}
+SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
 @bp.get("/")
@@ -56,14 +64,18 @@ def stream() -> Response | tuple[Response, int]:
     if not is_digits or len(seed_text) > len(str(MAX_SEED)) or int(seed_text) > MAX_SEED:
         return _bad_request(f"seed must be an integer in 0..{MAX_SEED}")
 
-    policy = load_policy(current_app.config["QTABLE_PATH"])
-    match = Match(policy, difficulty, seed=int(seed_text))
+    match = Match(_current_policy(), difficulty, seed=int(seed_text))
     frames = sse_frames(match, current_app.config["STREAM_FPS"])
-    return Response(
-        frames,
-        mimetype="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    return Response(frames, mimetype="text/event-stream", headers=SSE_HEADERS)
+
+
+def _manager() -> TrainingManager:
+    return current_app.extensions[MANAGER_KEY]
+
+
+def _current_policy() -> Policy:
+    """The policy of the last dashboard run, or else the Q-table file (read on every call)."""
+    return _manager().policy() or load_policy(current_app.config["QTABLE_PATH"])
 
 
 def sse_frames(
@@ -96,3 +108,108 @@ def sse_frames(
                 deadline = clock()
     finally:
         logger.info("stream ended after %d frames", sent)
+
+
+# --- training dashboard ------------------------------------------------------------------
+
+
+def _int_in(value: object, low: int, high: int) -> bool:
+    """True for an int (not a bool) in ``low..high``."""
+    return not isinstance(value, bool) and isinstance(value, int) and low <= value <= high
+
+
+def _parse_training_params(body: object) -> TrainingParams | str:
+    """Validate a /train/start body; return the params or an error message."""
+    if body is None:
+        body = {}
+    if not isinstance(body, dict):
+        return "the body must be a JSON object"
+    unknown = sorted(set(body) - set(TRAIN_DEFAULTS))
+    if unknown:
+        return f"unknown keys: {unknown}; allowed: {sorted(TRAIN_DEFAULTS)}"
+    values = {**TRAIN_DEFAULTS, **body}
+    max_episodes = current_app.config["TRAIN_MAX_EPISODES"]
+    if not _int_in(values["episodes"], 1, max_episodes):
+        return f"episodes must be an integer in 1..{max_episodes}"
+    # The str check comes first: a list or dict is unhashable and would raise on `in`.
+    if not isinstance(values["difficulty"], str) or values["difficulty"] not in DIFFICULTIES:
+        return f"difficulty must be one of {sorted(DIFFICULTIES)}"
+    if not _int_in(values["seed"], 0, MAX_SEED):
+        return f"seed must be an integer in 0..{MAX_SEED}"
+    return TrainingParams(**values)
+
+
+@bp.post("/train/start")
+def train_start() -> tuple[Response, int]:
+    # An empty body means "all defaults"; anything else must parse as JSON.
+    if request.get_data():
+        body = request.get_json(force=True, silent=True)
+        if body is None:
+            return _bad_request("the body must be valid JSON")
+    else:
+        body = None
+    params = _parse_training_params(body)
+    if isinstance(params, str):
+        return _bad_request(params)
+    manager = _manager()
+    if not manager.start(params):
+        # The snapshot's own "error" (about a failed run) is None while a run is active.
+        return jsonify({**manager.snapshot(), "error": "a training run is already active"}), 409
+    return jsonify(manager.snapshot()), 202
+
+
+@bp.post("/train/stop")
+def train_stop() -> Response:
+    manager = _manager()
+    stopping = manager.stop()
+    return jsonify(stopping=stopping, **manager.snapshot())
+
+
+@bp.get("/train/status")
+def train_status() -> Response:
+    return jsonify(_manager().snapshot())
+
+
+@bp.get("/train/stream")
+def train_stream() -> Response:
+    metrics = sse_metrics(_manager(), current_app.config["TRAIN_STREAM_INTERVAL"])
+    return Response(metrics, mimetype="text/event-stream", headers=SSE_HEADERS)
+
+
+def sse_metrics(
+    manager: TrainingManager,
+    interval: float,
+    sleep: Callable[[float], None] = time.sleep,
+) -> Iterator[str]:
+    """Yield the manager's metrics as SSE events, checking for news every ``interval`` s.
+
+    The first event carries the whole snapshot with ``"reset": true``. Later events carry only
+    the points that are new since the last one (``"reset": false``), and a new run sends the
+    whole history again with ``"reset": true``, so a client clears its chart. When nothing
+    changed, a ``: ping`` comment is sent instead: it keeps proxies from timing out and lets the
+    server notice a closed tab, since a disconnect only surfaces at a ``yield``.
+
+    The manager's lock is held only inside :meth:`TrainingManager.snapshot`, never while this
+    generator sleeps or waits on the client.
+    """
+    last: dict | None = None
+    try:
+        while True:
+            if last is None:
+                snapshot, reset = manager.snapshot(), True
+            else:
+                snapshot = manager.snapshot(since=last["episode"])
+                reset = snapshot["run"] != last["run"]
+                if reset:  # a new run started: its points restart at episode 1
+                    snapshot = manager.snapshot()
+            changed = reset or snapshot["history"] or snapshot["status"] != last["status"]
+            if changed:
+                points = snapshot.pop("history")
+                event = {**snapshot, "points": points, "reset": reset}
+                yield f"data: {json.dumps(event, separators=(',', ':'))}\n\n"
+                last = snapshot
+            else:
+                yield ": ping\n\n"
+            sleep(interval)
+    finally:
+        logger.info("training stream ended")
