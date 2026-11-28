@@ -4,13 +4,137 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>flask-pong-rl</title>
+    <style>
+      :root {
+        --bg: #111;
+        --panel: #1a1a1a;
+        --border: #2c2c2c;
+        --text: #eee;
+        --muted: #999;
+        --accent: #4fc3f7;
+        --agent: #4fc3f7;
+        --bot: #ffb74d;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 2rem 1rem 1.5rem;
+        font-family: system-ui, sans-serif;
+        line-height: 1.5;
+        background: var(--bg);
+        color: var(--text);
+      }
+      main { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 2rem; }
+      a { color: var(--accent); }
+      .hero {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        align-items: center;
+        gap: 2rem;
+      }
+      .hero h1 { margin: 0 0 0.5rem; font-size: 2.2rem; letter-spacing: -0.02em; }
+      .hero p { margin: 0 0 0.75rem; color: #ccc; max-width: 34em; }
+      .hero .tagline { font-size: 1.1rem; color: var(--text); }
+      .field { width: 100%; height: auto; display: block; border: 1px solid var(--border); }
+      .field .agent { fill: var(--agent); }
+      .field .bot { fill: var(--bot); }
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 1rem;
+      }
+      .card {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 1.25rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+      }
+      .card h2 { margin: 0; font-size: 1.15rem; }
+      .card p { margin: 0; color: #bbb; flex: 1; }
+      .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
+      .button {
+        display: inline-block;
+        padding: 0.4rem 0.9rem;
+        border: 1px solid var(--accent);
+        border-radius: 6px;
+        text-decoration: none;
+        font-weight: 600;
+      }
+      .button:hover, .button:focus-visible { background: var(--accent); color: var(--bg); }
+      .button.secondary { border-color: #555; color: var(--text); font-weight: normal; }
+      .button.secondary:hover, .button.secondary:focus-visible { background: #333; color: var(--text); }
+      footer {
+        max-width: 960px;
+        margin: 2.5rem auto 0;
+        padding-top: 1rem;
+        border-top: 1px solid var(--border);
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+      @media (max-width: 720px) {
+        .hero { grid-template-columns: 1fr; }
+        .cards { grid-template-columns: 1fr; }
+        .hero h1 { font-size: 1.8rem; }
+      }
+    </style>
   </head>
   <body>
-    <h1>flask-pong-rl</h1>
-    <p>A tabular Q-learning agent that learns a pong-style game against a scripted bot.</p>
-    <p>Version {{ version }}</p>
-    <p><a href="{{ url_for('main.watch') }}">Watch the agent play the bot</a></p>
-    <p><a href="{{ url_for('main.dashboard') }}">Train the agent from the browser</a></p>
-    <p><a href="{{ url_for('main.play') }}">Play against the bot</a> or <a href="{{ url_for('main.play', opponent='agent') }}">against the trained agent</a></p>
+    <main>
+      <section class="hero">
+        <div>
+          <h1>flask-pong-rl</h1>
+          <p class="tagline">A tabular Q-learning agent that learns a pong-style game against a scripted bot.</p>
+          <p>Pure Python and NumPy, no GPU. The server runs every game and streams the frames to
+            your browser, which only draws them.</p>
+        </div>
+        <svg class="field" viewBox="0 0 400 200" role="img"
+             aria-label="Illustration of the field: the agent's paddle on the left, the bot's on the right, and the ball between them">
+          <rect width="400" height="200" fill="#000"/>
+          <line x1="200" y1="8" x2="200" y2="192" stroke="#333" stroke-width="3" stroke-dasharray="10 8"/>
+          <rect x="16" y="62" width="8" height="52" class="agent"/>
+          <rect x="376" y="96" width="8" height="52" class="bot"/>
+          <circle cx="250" cy="76" r="3" fill="#fff" opacity="0.15"/>
+          <circle cx="268" cy="70" r="3.5" fill="#fff" opacity="0.3"/>
+          <circle cx="286" cy="64" r="4" fill="#fff" opacity="0.55"/>
+          <circle cx="306" cy="58" r="6" fill="#fff"/>
+          <text x="20" y="186" class="agent" font-size="12" font-family="system-ui, sans-serif">agent</text>
+          <text x="380" y="186" class="bot" font-size="12" font-family="system-ui, sans-serif" text-anchor="end">bot</text>
+        </svg>
+      </section>
+
+      <section class="cards" aria-label="Pages">
+        <article class="card">
+          <h2>Watch</h2>
+          <p>The agent plays the scripted bot live, at about 30 frames per second. Pick the bot's
+            difficulty and watch the score and rallies.</p>
+          <div class="actions">
+            <a class="button" href="{{ url_for('main.watch') }}">Watch the agent play the bot</a>
+          </div>
+        </article>
+        <article class="card">
+          <h2>Train</h2>
+          <p>Train a new agent from the browser. Live charts show the rolling reward and win rate,
+            and the result goes straight to the Watch and Play pages.</p>
+          <div class="actions">
+            <a class="button" href="{{ url_for('main.dashboard') }}">Open the training dashboard</a>
+          </div>
+        </article>
+        <article class="card">
+          <h2>Play</h2>
+          <p>Take the left paddle yourself with W/S or the arrow keys, against the scripted bot or
+            the trained agent.</p>
+          <div class="actions">
+            <a class="button" href="{{ url_for('main.play') }}">Play the bot</a>
+            <a class="button secondary" href="{{ url_for('main.play', opponent='agent') }}">Play the agent</a>
+          </div>
+        </article>
+      </section>
+    </main>
+    <footer>
+      flask-pong-rl {{ version }} · train headless with <code>pong-rl train</code>, serve with <code>pong-rl serve</code>
+    </footer>
   </body>
 </html>

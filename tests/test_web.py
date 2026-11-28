@@ -758,6 +758,26 @@ def test_index_links_to_play(client):
     assert 'href="/play?opponent=agent"' in body
 
 
+def test_index_has_a_card_per_page(client):
+    body = client.get("/").get_data(as_text=True)
+    assert body.count('<article class="card">') == 3
+    for heading in ("<h2>Watch</h2>", "<h2>Train</h2>", "<h2>Play</h2>"):
+        assert heading in body
+
+
+def test_index_has_field_illustration(client):
+    body = client.get("/").get_data(as_text=True)
+    assert '<svg class="field"' in body
+    assert 'role="img"' in body
+
+
+def test_index_uses_no_external_assets(client):
+    body = client.get("/").get_data(as_text=True)
+    assert "http://" not in body
+    assert "https://" not in body
+    assert "<script" not in body
+
+
 def test_play_script_is_served(client):
     response = client.get("/static/js/play.js")
     assert response.status_code == 200
