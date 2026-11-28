@@ -20,6 +20,9 @@ dev = [
     "pre-commit>=4",
 ]
 
+[project.scripts]
+pong-rl = "pong_rl.cli:main"
+
 [tool.setuptools.packages.find]
 include = ["pong_rl*"]
 
