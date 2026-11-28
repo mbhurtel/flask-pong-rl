@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Training dashboard · flask-pong-rl</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 1rem;
+        font-family: system-ui, sans-serif;
+        background: #111;
+        color: #eee;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.75rem;
+      }
+      h1 { margin: 0; font-size: 1.4rem; }
+      h2 { margin: 0; font-size: 1rem; font-weight: normal; color: #bbb; }
+      a { color: #4fc3f7; }
+      form, .stats {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: center;
+        gap: 0.5rem 1.25rem;
+        font-variant-numeric: tabular-nums;
+      }
+      input { width: 7em; }
+      button { padding: 0.3rem 1rem; }
+      .stats strong { color: #fff; }
+      #error { color: #ef9a9a; min-height: 1.2em; margin: 0; }
+      .chart { width: 100%; max-width: 800px; display: flex; flex-direction: column; gap: 0.25rem; }
+      canvas {
+        width: 100%;
+        aspect-ratio: 3 / 1;
+        background: #000;
+        border: 1px solid #333;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Training dashboard</h1>
+    <form id="controls"
+          data-start-url="{{ url_for('main.train_start') }}"
+          data-stop-url="{{ url_for('main.train_stop') }}"
+          data-stream-url="{{ url_for('main.train_stream') }}">
+      <label>Episodes
+        <input id="episodes" type="number" min="1" max="{{ max_episodes }}" step="1"
+               value="{{ defaults.episodes }}" required>
+      </label>
+      <label>Bot
+        <select id="difficulty">
+          {% for difficulty in difficulties %}
+          <option value="{{ difficulty }}"{% if difficulty == defaults.difficulty %} selected{% endif %}>{{ difficulty }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Seed
+        <input id="seed" type="number" min="0" max="{{ max_seed }}" step="1"
+               value="{{ defaults.seed }}" required>
+      </label>
+      <button id="start" type="submit">Start</button>
+      <button id="stop" type="button" disabled>Stop</button>
+    </form>
+    <p id="error" role="alert"></p>
+    <div class="stats">
+      <span>Status <strong id="status">connecting</strong></span>
+      <span>Episode <strong id="episode">0</strong> / <strong id="total">-</strong></span>
+      <span>Reward <strong id="reward">-</strong></span>
+      <span>Win rate <strong id="win-rate">-</strong></span>
+      <span>Epsilon <strong id="epsilon">-</strong></span>
+    </div>
+    <div class="chart">
+      <h2>Rolling mean reward (last 100 episodes)</h2>
+      <canvas id="reward-chart" width="800" height="267"
+              aria-label="Line chart of the rolling mean reward per episode"></canvas>
+    </div>
+    <div class="chart">
+      <h2>Rolling win rate (last 100 episodes)</h2>
+      <canvas id="win-chart" width="800" height="267"
+              aria-label="Line chart of the rolling win rate per episode"></canvas>
+    </div>
+    <p>When a run ends, <a href="{{ url_for('main.watch') }}">Watch</a> plays its Q-table.
+      <a href="{{ url_for('main.index') }}">Home</a></p>
+    <script src="{{ url_for('static', filename='js/chart.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+  </body>
+</html>

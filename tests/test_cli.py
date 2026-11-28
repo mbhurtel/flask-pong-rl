@@ -98,6 +98,13 @@ def test_serve_defaults(run_calls):
     assert run_calls == [{"host": "127.0.0.1", "port": 5000, "debug": False, "threaded": True}]
 
 
+def test_serve_points_to_the_viewer_and_the_dashboard(run_calls, capsys):
+    assert main(["serve"]) == 0
+    out = capsys.readouterr().out
+    assert "/watch" in out
+    assert "/dashboard" in out
+
+
 def test_serve_custom_host_and_port(run_calls):
     assert main(["serve", "--host", "0.0.0.0", "--port", "8080"]) == 0
     assert run_calls == [{"host": "0.0.0.0", "port": 8080, "debug": False, "threaded": True}]

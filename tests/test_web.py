@@ -261,6 +261,42 @@ def finish_run(client, app, **params):
     return client.get("/train/status").get_json()
 
 
+def test_dashboard_serves_controls_charts_and_scripts(client):
+    response = client.get("/dashboard")
+    assert response.status_code == 200
+    body = response.get_data(as_text=True)
+    for element in (
+        'id="start"',
+        'id="stop"',
+        'id="episodes"',
+        'id="seed"',
+        'id="reward-chart"',
+        'id="win-chart"',
+        'data-start-url="/train/start"',
+        'data-stop-url="/train/stop"',
+        'data-stream-url="/train/stream"',
+        f'max="{LONG_RUN}"',
+        "/static/js/chart.js",
+        "/static/js/dashboard.js",
+    ):
+        assert element in body
+    for difficulty in DIFFICULTIES:
+        assert f'value="{difficulty}"' in body
+    assert '<script src="http' not in body  # no CDN: every script is served locally
+
+
+def test_index_links_to_dashboard(client):
+    assert 'href="/dashboard"' in client.get("/").get_data(as_text=True)
+
+
+@pytest.mark.parametrize("name", ["chart.js", "dashboard.js"])
+def test_dashboard_scripts_are_served(client, name):
+    response = client.get(f"/static/js/{name}")
+    assert response.status_code == 200
+    assert "javascript" in response.mimetype
+    response.close()
+
+
 def test_each_app_has_its_own_manager():
     first, second = create_app({"TESTING": True}), create_app({"TESTING": True})
     assert isinstance(manager_of(first), TrainingManager)

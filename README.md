@@ -12,7 +12,7 @@ and reviewed by an AI coding agent under the maintainer's approval (see [AGENTS.
 
 The game engine, scripted bot, environment, Q-learning agent and headless training are in place:
 `pong-rl train` trains an agent and saves its Q-table, and `pong-rl serve` lets you watch it play
-the bot in the browser at `/watch`. The training dashboard arrives in a later issue.
+the bot in the browser at `/watch` and train it from the browser at `/dashboard`.
 
 ## Requirements
 
@@ -50,7 +50,7 @@ Without activating, call it by path instead: `.venv/Scripts/pong-rl` or `.venv/b
 pong-rl --help
 pong-rl train                               # 3000 episodes vs. the medium bot -> qtable.npz
 pong-rl train --episodes 5000 --seed 1 --difficulty hard --out hard.npz --log train.jsonl
-pong-rl serve                               # http://127.0.0.1:5000, watch at /watch
+pong-rl serve                               # http://127.0.0.1:5000: /watch and /dashboard
 pong-rl serve --qtable hard.npz             # watch the agent from a specific Q-table
 pong-rl serve --host 0.0.0.0 --port 8080    # custom interface and port
 ```
@@ -79,6 +79,34 @@ for every new stream, so after training finishes a page reload picks it up.
 The browser only draws: `pong_rl/web/static/js/render.js` paints the field, paddles, ball and
 score from each frame, scaled from the field size the server sends.
 
+## Training from the browser
+
+Open <http://127.0.0.1:5000/dashboard> after `pong-rl serve`. Pick the number of episodes, the
+bot difficulty and a seed, then press Start. The page shows the episode count, epsilon and two
+live line charts: the rolling mean reward and the rolling win rate, both over the last 100
+episodes. Stop ends the run after the current episode. Only one run can be active at a time.
+
+When a run finishes or is stopped, its Q-table is published to the viewer: new `/watch` streams
+play with it instead of the `--qtable` file. It lives in memory only, so it is gone after a
+server restart; use `pong-rl train` to keep a Q-table on disk.
+
+Training runs in a background thread of the server. The browser only sends commands and draws
+the metrics it receives; the charts are drawn on a canvas by `static/js/chart.js`, with no
+chart library or CDN.
+
+| Endpoint | Does |
+| --- | --- |
+| `POST /train/start` | JSON body `{"episodes": 3000, "difficulty": "medium", "seed": 0}`, every key optional. Returns 202 with the status, 400 for a bad body (episodes 1 to 20,000, seed 0 to 2^32 - 1) and 409 while a run is active. |
+| `POST /train/stop` | Asks the active run to stop; `stopping` says whether there was one. |
+| `GET /train/status` | Status, params, last episode and the metric history (the last 2,000 episodes). |
+| `GET /train/stream` | Server-Sent Events: the full history first, then only the new points about twice a second. |
+
+## Running the server
+
+`serve` uses the Flask development server with `threaded=True`, so each viewer stream, the
+metric stream and the training run get their own thread. That is enough for a local demo, but it
+is not a production server: it is not hardened and does not scale. Run it on your own machine.
+
 `serve` binds to `127.0.0.1` by default and always runs with `debug=False`. Binding to `0.0.0.0`
 makes the server reachable from other machines on your network, so only do that on a network you
 trust.
@@ -104,12 +132,13 @@ pong_rl/
   agent.py           tabular Q-learning agent, Q-table save/load
   training.py        training loop, episode logs, greedy evaluation
   match.py           continuous agent-vs-bot match for the viewer
+  manager.py         TrainingManager: one background training run, thread-safe snapshots
   cli.py             pong-rl console script (train, serve)
   web/
     __init__.py      create_app() Flask app factory
-    routes.py        HTTP routes: /, /watch, /stream (SSE)
+    routes.py        HTTP routes: /, /watch, /stream, /dashboard, /train/*
     templates/       HTML templates
-    static/js/       render.js (canvas drawing) and watch.js (stream + HUD)
+    static/js/       render.js and watch.js (viewer), chart.js and dashboard.js (training)
 tests/               pytest suite
 docs/digest/         one learning digest per issue
 pyproject.toml       package metadata, dependencies, ruff and pytest config

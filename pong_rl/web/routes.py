@@ -113,6 +113,17 @@ def sse_frames(
 # --- training dashboard ------------------------------------------------------------------
 
 
+@bp.get("/dashboard")
+def dashboard() -> str:
+    return render_template(
+        "dashboard.html",
+        difficulties=sorted(DIFFICULTIES),
+        defaults=TRAIN_DEFAULTS,
+        max_episodes=current_app.config["TRAIN_MAX_EPISODES"],
+        max_seed=MAX_SEED,
+    )
+
+
 def _int_in(value: object, low: int, high: int) -> bool:
     """True for an int (not a bool) in ``low..high``."""
     return not isinstance(value, bool) and isinstance(value, int) and low <= value <= high
