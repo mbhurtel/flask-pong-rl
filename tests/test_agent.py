@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from pong_rl.agent import DEFAULT_BINS, AgentConfig, discretize
+from pong_rl.agent import DEFAULT_BINS, N_ACTIONS, AgentConfig, QAgent, discretize
 
 
 def _state(x=0.5, y=0.5, vx=-0.3, vy=0.2, paddle=0.5):
@@ -66,3 +66,50 @@ def test_default_config_has_about_10k_states():
 def test_config_rejects_invalid(kwargs):
     with pytest.raises(ValueError):
         AgentConfig(**kwargs)
+
+
+def test_q_table_starts_at_zero_with_bins_by_actions_shape():
+    agent = QAgent()
+    assert agent.q.shape == (*DEFAULT_BINS, N_ACTIONS)
+    assert not agent.q.any()
+    assert agent.epsilon == AgentConfig().epsilon_start
+
+
+def test_greedy_picks_argmax():
+    agent = QAgent()
+    s = _state()
+    agent.q[agent.discretize(s)] = [0.1, -0.5, 0.7]
+    assert all(agent.act(s, greedy=True) == 2 for _ in range(20))
+
+
+def test_greedy_breaks_ties_randomly():
+    agent = QAgent(seed=1)
+    s = _state()
+    agent.q[agent.discretize(s)] = [0.3, -1.0, 0.3]
+    picks = {agent.act(s, greedy=True) for _ in range(100)}
+    assert picks == {0, 2}
+
+
+def test_epsilon_one_explores_all_actions():
+    agent = QAgent(AgentConfig(epsilon_start=1.0), seed=2)
+    s = _state()
+    agent.q[agent.discretize(s)] = [5.0, 0.0, 0.0]
+    picks = [agent.act(s) for _ in range(300)]
+    assert set(picks) == {0, 1, 2}
+
+
+def test_epsilon_zero_is_greedy():
+    agent = QAgent(AgentConfig(epsilon_start=0.0, epsilon_end=0.0), seed=3)
+    s = _state()
+    agent.q[agent.discretize(s)] = [0.0, 2.0, 0.0]
+    assert all(agent.act(s) == 1 for _ in range(50))
+
+
+def test_same_seed_gives_same_actions():
+    states = [_state(x=i / 50, vy=(-1) ** i * 0.1) for i in range(50)]
+    a, b = QAgent(seed=7), QAgent(seed=7)
+    assert [a.act(s) for s in states] == [b.act(s) for s in states]
+
+
+def test_act_returns_python_int():
+    assert type(QAgent().act(_state())) is int

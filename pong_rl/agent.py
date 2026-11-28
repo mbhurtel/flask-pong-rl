@@ -18,6 +18,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import numpy as np
+
+N_ACTIONS = 3  # 0 up, 1 stay, 2 down
 DEFAULT_BINS = (12, 12, 2, 3, 12)
 POSITION_DIMS = (0, 1, 4)  # ball_x, ball_y, paddle_y
 SIGN_BINS = {2: 2, 3: 3}  # ball_vx: -/+, ball_vy: -/0/+
@@ -77,3 +80,34 @@ def discretize(state: tuple[float, ...], bins: tuple[int, ...] = DEFAULT_BINS) -
         0 if ball_vy < 0 else (1 if ball_vy == 0 else 2),
         _position_bin(paddle_y, bins[4]),
     )
+
+
+class QAgent:
+    """Q-learning agent with a NumPy Q-table and seeded epsilon-greedy exploration.
+
+    Args:
+        config: hyperparameters; defaults to :class:`AgentConfig`.
+        seed: seeds the generator used for exploration and tie-breaking.
+    """
+
+    def __init__(self, config: AgentConfig | None = None, seed: int = 0) -> None:
+        self.config = config or AgentConfig()
+        self.rng = np.random.default_rng(seed)
+        self.q = np.zeros((*self.config.bins, N_ACTIONS), dtype=np.float64)
+        self.epsilon = self.config.epsilon_start
+
+    def discretize(self, state: tuple[float, ...]) -> tuple[int, ...]:
+        """Q-table index of ``state`` under this agent's bins."""
+        return discretize(state, self.config.bins)
+
+    def act(self, state: tuple[float, ...], greedy: bool = False) -> int:
+        """Pick an action: random with probability epsilon (unless ``greedy``), else the best.
+
+        Ties between equally valued actions are broken at random, so an untrained agent with
+        an all-zero table does not always pick action 0.
+        """
+        if not greedy and self.rng.random() < self.epsilon:
+            return int(self.rng.integers(N_ACTIONS))
+        values = self.q[self.discretize(state)]
+        best = np.flatnonzero(values == values.max())
+        return int(best[0]) if best.size == 1 else int(self.rng.choice(best))
