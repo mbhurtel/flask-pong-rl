@@ -14,9 +14,10 @@ Rewards:
       the paddle toward the ball before the sparse +/-1 arrives. Pass ``shaping=0`` to switch
       it off. Terminal steps are never shaped, so a miss is exactly -1.
 
-Shaping bound: the normalised distance is at most about 0.84 and one approach lasts at most
-about 748 px / (5 px/tick * cos 60 deg) = ~300 ticks, so at the default 0.001 one approach
-costs at most about -0.25 (typically about -0.05). That is far below the +1 for a return, so
+Shaping bound, for the default :class:`GameConfig` (a custom field changes it): the
+normalised distance is at most about 0.84 and one approach lasts at most about
+748 px / (5 px/tick * cos 60 deg) = ~300 ticks, so at the default 0.001 one approach costs
+at most about -0.25 (typically about -0.05). That is far below the +1 for a return, so
 shaping guides the agent without changing which outcome is best.
 
 ``info["event"]`` says which of these ended the episode, so a truncation at ``max_steps`` can
@@ -25,6 +26,7 @@ be told apart from a real ending.
 
 from __future__ import annotations
 
+import operator
 import random
 from typing import Any
 
@@ -102,14 +104,25 @@ class PongEnv:
         Returns ``(state, reward, done, info)``. After a point the engine serves the next ball
         within the same tick, so the state returned with ``done=True`` is that new serve. It is
         never bootstrapped from, so this does not affect learning.
+
+        ``info`` keys:
+            * ``rally``: paddle hits so far this episode, by both paddles.
+            * ``steps``: steps taken so far this episode.
+            * ``event``: ``"miss"``, ``"point"`` or ``"max_steps"`` if the episode ended on
+              this step, else ``None``.
+            * ``shaping``: the shaping term included in ``reward`` (``0.0`` when none).
         """
         if self._done:
             raise RuntimeError("the episode is over; call reset() first")
-        if action not in range(N_ACTIONS):
-            raise ValueError(f"action must be in range({N_ACTIONS}), got {action!r}")
+        try:
+            index = operator.index(action)  # ints and NumPy ints; rejects floats such as 1.0
+        except TypeError:
+            index = None
+        if index is None or not 0 <= index < N_ACTIONS:
+            raise ValueError(f"action must be an int in range({N_ACTIONS}), got {action!r}")
 
         bot_action = self.bot.act(self.game.to_dict())
-        events = self.game.step(ACTIONS[action], bot_action)
+        events = self.game.step(ACTIONS[index], bot_action)
         self._steps += 1
         self._rally += events.hit_left + events.hit_right
 

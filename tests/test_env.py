@@ -50,8 +50,9 @@ def test_actions_move_the_left_paddle():
     assert env.game.left_y == start
     env.step(STAY)
     assert env.game.left_y == start
-    with pytest.raises(ValueError):
-        env.step(N_ACTIONS)
+    for bad in (N_ACTIONS, -1, 1.0, "1", None):
+        with pytest.raises(ValueError):
+            env.step(bad)
 
 
 def test_return_rewards_plus_one():
