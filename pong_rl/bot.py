@@ -2,12 +2,13 @@
 
 The bot only reads engine frames (the dict from :meth:`pong_rl.engine.Game.to_dict`) and
 returns an action; it never changes game state. Difficulty presets make it beatable by
-limiting how fast it moves.
+limiting how fast it moves, delaying what it sees and adding aim error.
 """
 
 from __future__ import annotations
 
 import random
+from collections import deque
 from dataclasses import dataclass
 from typing import Any
 
@@ -70,14 +71,27 @@ class ScriptedBot:
     def reset(self) -> None:
         """Forget everything seen so far, for a new episode."""
         self._move_credit = 0.0
+        self._seen: deque[tuple[float, float]] = deque(maxlen=self.profile.reaction_delay + 1)
+        self._score: tuple[int, int] | None = None
+        self._aim_offset = 0.0
 
     def act(self, frame: dict[str, Any]) -> int:
         """Return -1 (up), 0 (stay) or +1 (down) for the right paddle."""
         ball = frame["ball"]
         paddle_y = frame["paddles"]["right"]
 
+        score = (frame["score"]["left"], frame["score"]["right"])
+        if score != self._score:  # first frame, or a point ended the rally
+            self._score = score
+            self._aim_offset = self.rng.gauss(0.0, self.profile.aim_sigma)
+
+        # The oldest entry is the ball as it was reaction_delay ticks ago (or the first
+        # frame seen, until the history fills up).
+        self._seen.append((ball["y"], ball["vx"]))
+        seen_y, seen_vx = self._seen[0]
+
         # Track the ball while it approaches; drift back to the centre while it moves away.
-        target = ball["y"] if ball["vx"] > 0 else self.config.height / 2
+        target = seen_y + self._aim_offset if seen_vx > 0 else self.config.height / 2
 
         error = target - paddle_y
         if abs(error) <= self.profile.dead_zone:

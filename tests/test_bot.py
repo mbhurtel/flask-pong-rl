@@ -80,3 +80,57 @@ def test_speed_fraction_limits_moves(difficulty, expected):
     frame = make_frame(ball_y=10, paddle_y=390)
     moves = sum(bot.act(frame) != STAY for _ in range(100))
     assert moves == expected
+
+
+# --- reaction delay and aim error -------------------------------------------------------
+
+
+def test_reaction_delay_uses_old_ball_position():
+    bot = exact_bot(reaction_delay=3)
+    # The ball jumps from below the paddle to above it; the bot keeps chasing the old
+    # position for 3 more ticks.
+    bot.act(make_frame(ball_y=350, paddle_y=200))
+    actions = [bot.act(make_frame(ball_y=50, paddle_y=200)) for _ in range(4)]
+    assert actions == [DOWN, DOWN, DOWN, UP]
+
+
+def test_reset_clears_the_history():
+    bot = exact_bot(reaction_delay=3)
+    bot.act(make_frame(ball_y=350, paddle_y=200))
+    bot.reset()
+    assert bot.act(make_frame(ball_y=50, paddle_y=200)) == UP
+
+
+def test_aim_offset_is_resampled_only_on_a_new_rally():
+    bot = make_bot("easy", seed=1)
+    bot.act(make_frame(ball_y=200, paddle_y=200))
+    first = bot._aim_offset
+    bot.act(make_frame(ball_y=210, paddle_y=200))
+    assert bot._aim_offset == first
+    bot.act(make_frame(ball_y=200, paddle_y=200, score=(1, 0)))
+    assert bot._aim_offset != first
+
+
+def test_aim_offset_follows_aim_sigma():
+    offsets = []
+    for seed in range(200):
+        bot = make_bot("easy", seed=seed)
+        bot.act(make_frame(ball_y=200, paddle_y=200))
+        offsets.append(bot._aim_offset)
+    mean = sum(offsets) / len(offsets)
+    std = (sum((o - mean) ** 2 for o in offsets) / len(offsets)) ** 0.5
+    assert abs(mean) < 5
+    assert 25 < std < 35  # easy aim_sigma is 30
+
+
+def test_same_seed_gives_same_actions():
+    frames = [
+        make_frame(ball_y=50 + 3 * i, paddle_y=200, vx=5 if i % 20 < 10 else -5, score=(i // 30, 0))
+        for i in range(120)
+    ]
+
+    def run(seed):
+        bot = make_bot("medium", seed=seed)
+        return [bot.act(f) for f in frames]
+
+    assert run(7) == run(7)
