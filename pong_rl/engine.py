@@ -129,12 +129,19 @@ class Game:
         self.left_y = self._move_paddle(self.left_y, left_action)
         self.right_y = self._move_paddle(self.right_y, right_action)
 
+        prev_x, prev_y = self.ball_x, self.ball_y
         self.ball_x += self.ball_vx
         self.ball_y += self.ball_vy
         self._bounce_off_walls()
 
+        hit_left = hit_right = False
+        if self.ball_vx < 0:
+            hit_left = self._hit_paddle(prev_x, prev_y, self.left_y, side=-1)
+        elif self.ball_vx > 0:
+            hit_right = self._hit_paddle(prev_x, prev_y, self.right_y, side=1)
+
         self.tick += 1
-        return StepEvents()
+        return StepEvents(hit_left=hit_left, hit_right=hit_right)
 
     def _move_paddle(self, paddle_y: float, action: int) -> float:
         cfg = self.config
@@ -151,6 +158,38 @@ class Game:
         elif self.ball_y > bottom:
             self.ball_y = 2 * bottom - self.ball_y
             self.ball_vy = -abs(self.ball_vy)
+
+    def _hit_paddle(self, prev_x: float, prev_y: float, paddle_y: float, side: int) -> bool:
+        """Swept collision of the ball against one paddle face; bounce it if they meet.
+
+        ``side`` is -1 for the left paddle and +1 for the right one. Instead of checking only
+        the end position, this finds where the ball's path crosses the face line during the
+        tick, so a ball moving faster than the paddle is wide cannot tunnel through it. Only
+        the face is solid: a ball already past the face line goes on to score.
+        """
+        cfg = self.config
+        face_x = cfg.left_face_x if side < 0 else cfg.right_face_x
+        contact_x = face_x - side * cfg.ball_radius  # ball centre when its edge touches the face
+
+        before = (prev_x - contact_x) * -side  # >= 0 while the ball is in front of the face
+        after = (self.ball_x - contact_x) * -side
+        if before < 0 or after >= 0:
+            return False
+
+        fraction = before / (before - after)
+        contact_y = prev_y + fraction * (self.ball_y - prev_y)
+        reach = cfg.paddle_height / 2 + cfg.ball_radius
+        offset = (contact_y - paddle_y) / reach  # -1 at the top edge, 0 centre, +1 bottom edge
+        if abs(offset) > 1:
+            return False
+
+        angle = math.radians(offset * cfg.max_bounce_deg)
+        self.ball_speed = min(self.ball_speed + cfg.speed_up, cfg.max_speed)
+        self.ball_vx = -side * self.ball_speed * math.cos(angle)
+        self.ball_vy = self.ball_speed * math.sin(angle)
+        self.ball_x = contact_x
+        self.ball_y = contact_y
+        return True
 
     def to_dict(self) -> dict[str, Any]:
         """A JSON-serialisable frame of the dynamic state."""

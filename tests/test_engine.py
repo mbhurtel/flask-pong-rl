@@ -112,3 +112,70 @@ def test_to_dict_is_json_serialisable():
     assert frame["paddles"] == {"left": game.left_y, "right": game.right_y}
     assert frame["score"] == {"left": 0, "right": 0}
     assert set(frame["ball"]) == {"x", "y", "vx", "vy"}
+
+
+# --- paddle collisions ------------------------------------------------------------------
+
+
+def contact_x(game: Game, side: str) -> float:
+    cfg = game.config
+    if side == "left":
+        return cfg.left_face_x + cfg.ball_radius
+    return cfg.right_face_x - cfg.ball_radius
+
+
+def test_centre_hit_on_left_paddle_bounces_flat_and_speeds_up():
+    game = make_game(ball_speed=5, speed_up=0.5)
+    place_ball(game, contact_x(game, "left") + 2, game.left_y, -5, 0)
+    events = game.step(STAY, STAY)
+    assert events.hit_left and not events.hit_right
+    assert game.ball_vx == pytest.approx(5.5)
+    assert game.ball_vy == pytest.approx(0)
+    assert game.ball_x == pytest.approx(contact_x(game, "left"))
+
+
+def test_edge_hit_on_right_paddle_bounces_steeply():
+    game = make_game(max_bounce_deg=60)
+    reach = game.config.paddle_height / 2 + game.config.ball_radius
+    place_ball(game, contact_x(game, "right") - 2, game.right_y + reach, 5, 0)
+    events = game.step(STAY, STAY)
+    assert events.hit_right
+    speed = game.ball_speed
+    assert game.ball_vx == pytest.approx(-speed * 0.5)  # cos 60
+    assert game.ball_vy == pytest.approx(speed * 3**0.5 / 2)  # sin 60, downward off the bottom edge
+
+
+def test_hit_above_centre_sends_ball_upward():
+    game = make_game()
+    place_ball(game, contact_x(game, "left") + 2, game.left_y - 20, -5, 0)
+    assert game.step(STAY, STAY).hit_left
+    assert game.ball_vx > 0
+    assert game.ball_vy < 0
+
+
+def test_speed_is_capped_at_max_speed():
+    game = make_game(ball_speed=5, speed_up=1, max_speed=6)
+    for _ in range(3):
+        place_ball(game, contact_x(game, "left") + 2, game.left_y, -game.ball_speed, 0)
+        assert game.step(STAY, STAY).hit_left
+    assert game.ball_speed == 6
+    assert game.ball_vx == pytest.approx(6)
+
+
+def test_ball_beside_the_paddle_misses():
+    game = make_game()
+    reach = game.config.paddle_height / 2 + game.config.ball_radius
+    place_ball(game, contact_x(game, "left") + 2, game.left_y + reach + 1, -5, 0)
+    events = game.step(STAY, STAY)
+    assert not events.hit_left
+    assert game.ball_vx == -5
+
+
+def test_fast_ball_cannot_tunnel_through_paddle():
+    game = make_game(ball_speed=30, max_speed=40)
+    start = contact_x(game, "left") + 5
+    place_ball(game, start, game.left_y, -30, 0)
+    # Without a sweep the ball would end 25 px past the face, fully behind the 10 px paddle.
+    assert start - 30 + game.config.ball_radius < game.config.paddle_margin
+    assert game.step(STAY, STAY).hit_left
+    assert game.ball_vx > 0
