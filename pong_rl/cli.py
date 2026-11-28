@@ -61,6 +61,14 @@ def _int_at_least(minimum: int):
     return parse
 
 
+def _output_file(value: str) -> Path:
+    """Argparse type for a file to write; an existing directory is rejected up front."""
+    path = Path(value)
+    if path.is_dir():
+        raise argparse.ArgumentTypeError(f"is a directory: {value!r}")
+    return path
+
+
 def cmd_train(args: argparse.Namespace) -> int:
     env_seed, agent_seed = derive_seeds(args.seed)
     env = PongEnv(bot_difficulty=args.difficulty, seed=env_seed)
@@ -131,12 +139,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     train_parser.add_argument(
         "--out",
-        type=Path,
+        type=_output_file,
         default=Path("qtable.npz"),
         help="where to save the Q-table (default: %(default)s)",
     )
     train_parser.add_argument(
-        "--log", type=Path, default=None, help="also write one JSON line per episode here"
+        "--log", type=_output_file, default=None, help="also write one JSON line per episode here"
     )
     train_parser.add_argument(
         "--log-every",

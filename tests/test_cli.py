@@ -73,11 +73,14 @@ def test_train_without_log_writes_only_the_q_table(tmp_path, capsys):
         ["--difficulty", "impossible"],
         ["--log-every", "-1"],
         ["--eval-episodes", "-1"],
+        ["--out", "{tmp}/a_dir"],
+        ["--log", "{tmp}/a_dir"],
     ],
 )
 def test_train_rejects_bad_arguments(extra, tmp_path):
+    (tmp_path / "a_dir").mkdir()
     with pytest.raises(SystemExit) as excinfo:
-        main(["train", "--out", str(tmp_path / "q.npz"), *extra])
+        main(["train", "--out", str(tmp_path / "q.npz"), *(a.format(tmp=tmp_path) for a in extra)])
     assert excinfo.value.code == 2
     assert not (tmp_path / "q.npz").exists()
 
