@@ -3,7 +3,8 @@
 from flask import Flask
 
 from pong_rl.manager import TrainingManager
-from pong_rl.web.routes import MANAGER_KEY, bp
+from pong_rl.play import PlayRegistry
+from pong_rl.web.routes import MANAGER_KEY, PLAY_KEY, bp
 
 DEFAULT_CONFIG = {
     "TESTING": False,
@@ -16,6 +17,10 @@ DEFAULT_CONFIG = {
     "TRAIN_MAX_EPISODES": 20_000,
     # Seconds between checks for new metrics in /train/stream.
     "TRAIN_STREAM_INTERVAL": 0.5,
+    # A play session with no input, frame or stream for this many seconds is removed.
+    "PLAY_IDLE_TIMEOUT": 60.0,
+    # At most this many play sessions (about one per open /play tab) exist at once.
+    "PLAY_MAX_SESSIONS": 32,
 }
 
 
@@ -26,7 +31,8 @@ def _is_number(value: object) -> bool:
 def create_app(config: dict | None = None) -> Flask:
     """Build a new Flask app, applying ``config`` on top of the defaults.
 
-    Each app gets its own :class:`TrainingManager`, so apps (and tests) never share a run.
+    Each app gets its own :class:`TrainingManager` and :class:`PlayRegistry`, so apps (and
+    tests) never share a training run or a play session.
     """
     app = Flask(__name__)
     app.config.from_mapping(DEFAULT_CONFIG)
@@ -40,6 +46,13 @@ def create_app(config: dict | None = None) -> Flask:
     interval = app.config["TRAIN_STREAM_INTERVAL"]
     if not _is_number(interval) or not 0 < interval <= 60:
         raise ValueError(f"TRAIN_STREAM_INTERVAL must be a number in (0, 60], got {interval!r}")
+    idle_timeout = app.config["PLAY_IDLE_TIMEOUT"]
+    if not _is_number(idle_timeout) or idle_timeout <= 0:
+        raise ValueError(f"PLAY_IDLE_TIMEOUT must be a positive number, got {idle_timeout!r}")
+    max_sessions = app.config["PLAY_MAX_SESSIONS"]
+    if isinstance(max_sessions, bool) or not isinstance(max_sessions, int) or max_sessions < 1:
+        raise ValueError(f"PLAY_MAX_SESSIONS must be an int of at least 1, got {max_sessions!r}")
     app.extensions[MANAGER_KEY] = TrainingManager()
+    app.extensions[PLAY_KEY] = PlayRegistry(idle_timeout, max_sessions)
     app.register_blueprint(bp)
     return app

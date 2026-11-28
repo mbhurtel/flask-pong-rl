@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Play: you vs. the {{ session.opponent }} · flask-pong-rl</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 1rem;
+        font-family: system-ui, sans-serif;
+        background: #111;
+        color: #eee;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.75rem;
+      }
+      h1 { margin: 0; font-size: 1.4rem; }
+      a { color: #4fc3f7; }
+      form, .hud {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: center;
+        gap: 0.5rem 1.5rem;
+        font-variant-numeric: tabular-nums;
+      }
+      .hud strong { color: #fff; }
+      #status { color: #999; }
+      .notice {
+        margin: 0;
+        padding: 0.5rem 0.75rem;
+        border: 1px solid #ffb74d;
+        border-radius: 4px;
+        color: #ffb74d;
+      }
+      kbd {
+        padding: 0 0.3rem;
+        border: 1px solid #555;
+        border-radius: 3px;
+        background: #222;
+      }
+      canvas {
+        width: 100%;
+        max-width: 800px;
+        aspect-ratio: 2 / 1;
+        background: #000;
+        border: 1px solid #333;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>You vs. the {{ session.opponent }}</h1>
+    <form method="get" action="{{ url_for('main.play') }}">
+      <label>Opponent
+        <select name="opponent">
+          {% for opponent in opponents %}
+          <option value="{{ opponent }}"{% if opponent == session.requested %} selected{% endif %}>{{ opponent }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Bot difficulty
+        <select name="difficulty">
+          {% for difficulty in difficulties %}
+          <option value="{{ difficulty }}"{% if difficulty == session.difficulty %} selected{% endif %}>{{ difficulty }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <input type="hidden" name="seed" value="{{ seed }}">
+      <button type="submit">New game</button>
+    </form>
+    {% if session.fallback %}
+    <p class="notice" id="fallback">No trained Q-table yet, so you are playing the {{ session.difficulty }} bot instead.
+      Train one with <code>pong-rl train</code> or on the <a href="{{ url_for('main.dashboard') }}">dashboard</a>.</p>
+    {% endif %}
+    <div class="hud">
+      <span>You <strong id="score-left">0</strong> : <strong id="score-right">0</strong> {{ session.opponent }}</span>
+      <span>Rally <strong id="rally">0</strong></span>
+      <span id="status">connecting</span>
+    </div>
+    <canvas id="field" width="800" height="400" tabindex="0"
+            data-stream-url="{{ url_for('main.play_stream', session=session.session_id) }}"
+            data-input-url="{{ url_for('main.play_input') }}"
+            data-session="{{ session.session_id }}"
+            aria-label="Game field: you play the left paddle, the {{ session.opponent }} the right one"></canvas>
+    <p>Move the left paddle with <kbd>W</kbd>/<kbd>S</kbd> or <kbd>↑</kbd>/<kbd>↓</kbd>.
+      <a href="{{ url_for('main.index') }}">Home</a></p>
+    <script src="{{ url_for('static', filename='js/render.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/play.js') }}"></script>
+  </body>
+</html>

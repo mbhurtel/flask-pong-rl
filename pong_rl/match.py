@@ -25,7 +25,7 @@ import numpy as np
 
 from pong_rl.agent import N_ACTIONS, AgentConfig, QAgent
 from pong_rl.bot import BotProfile, ScriptedBot
-from pong_rl.engine import Game, GameConfig
+from pong_rl.engine import Game, GameConfig, StepEvents
 from pong_rl.env import ACTIONS, observe
 
 logger = logging.getLogger(__name__)
@@ -80,6 +80,25 @@ def load_policy(path: str | os.PathLike[str] | None) -> Policy:
     return Policy(agent.q, agent.config, trained=True)
 
 
+def field_info(config: GameConfig) -> dict[str, float]:
+    """The field sizes a client needs to draw a frame, so it knows no game constants."""
+    return {
+        "width": config.width,
+        "height": config.height,
+        "paddle_width": config.paddle_width,
+        "paddle_height": config.paddle_height,
+        "paddle_margin": config.paddle_margin,
+        "ball_radius": config.ball_radius,
+    }
+
+
+def next_rally(rally: int, events: StepEvents) -> int:
+    """The rally after a tick: it counts paddle hits and restarts at 0 after a point."""
+    if events.point_left or events.point_right:
+        return 0
+    return rally + events.hit_left + events.hit_right
+
+
 class Match:
     """The greedy agent (left paddle) against a :class:`ScriptedBot` (right paddle).
 
@@ -111,25 +130,14 @@ class Match:
         action = self.agent.act(observe(self.game), greedy=True)
         bot_action = self.bot.act(self.game.to_dict())
         events = self.game.step(ACTIONS[action], bot_action)
-        if events.point_left or events.point_right:
-            self.rally = 0
-        else:
-            self.rally += events.hit_left + events.hit_right
+        self.rally = next_rally(self.rally, events)
 
     def frame(self) -> dict[str, Any]:
         """A JSON-serialisable frame: the engine state plus what a viewer needs to draw it."""
-        cfg = self.config
         return {
             **self.game.to_dict(),
             "rally": self.rally,
-            "field": {
-                "width": cfg.width,
-                "height": cfg.height,
-                "paddle_width": cfg.paddle_width,
-                "paddle_height": cfg.paddle_height,
-                "paddle_margin": cfg.paddle_margin,
-                "ball_radius": cfg.ball_radius,
-            },
+            "field": field_info(self.config),
             "agent": "trained" if self.policy.trained else "untrained",
             "difficulty": self.bot.difficulty,
         }

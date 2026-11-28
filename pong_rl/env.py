@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import operator
 import random
-from typing import Any
+from typing import Any, Literal
 
 from pong_rl.bot import BotProfile, ScriptedBot
 from pong_rl.engine import DOWN, STAY, UP, Game, GameConfig
@@ -155,18 +155,30 @@ class PongEnv:
         return observe(self.game)
 
 
-def observe(game: Game) -> State:
-    """The left paddle's view of ``game``, as the agent sees it.
+def observe(game: Game, side: Literal["left", "right"] = "left") -> State:
+    """One paddle's view of ``game``, as the agent sees it.
 
     ``(ball_x, ball_y, ball_vx, ball_vy, paddle_y)``, positions in [0, 1], speeds in [-1, 1].
     Shared by :class:`PongEnv` and the viewer's match runner, so a trained agent sees the
     same state in both.
+
+    ``side="right"`` mirrors the field left to right: ``ball_x`` becomes the distance from the
+    right edge and ``ball_vx`` flips sign, so a ball coming toward the right paddle looks like
+    one coming toward the left paddle in training. ``y`` is not mirrored, so the agent's up and
+    down actions keep their meaning and a Q-table trained on the left paddle plays the right
+    one unchanged.
     """
+    if side not in ("left", "right"):
+        raise ValueError(f"side must be 'left' or 'right', got {side!r}")
     cfg = game.config
+    if side == "left":
+        ball_x, ball_vx, paddle_y = game.ball_x, game.ball_vx, game.left_y
+    else:
+        ball_x, ball_vx, paddle_y = cfg.width - game.ball_x, -game.ball_vx, game.right_y
     return (
-        game.ball_x / cfg.width,
+        ball_x / cfg.width,
         game.ball_y / cfg.height,
-        game.ball_vx / cfg.max_speed,
+        ball_vx / cfg.max_speed,
         game.ball_vy / cfg.max_speed,
-        game.left_y / cfg.height,
+        paddle_y / cfg.height,
     )

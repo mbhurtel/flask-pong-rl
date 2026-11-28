@@ -12,7 +12,8 @@ and reviewed by an AI coding agent under the maintainer's approval (see [AGENTS.
 
 The game engine, scripted bot, environment, Q-learning agent and headless training are in place:
 `pong-rl train` trains an agent and saves its Q-table, and `pong-rl serve` lets you watch it play
-the bot in the browser at `/watch` and train it from the browser at `/dashboard`.
+the bot in the browser at `/watch`, train it from the browser at `/dashboard` and play
+against the bot or the agent yourself at `/play`.
 
 ## Requirements
 
@@ -50,7 +51,7 @@ Without activating, call it by path instead: `.venv/Scripts/pong-rl` or `.venv/b
 pong-rl --help
 pong-rl train                               # 3000 episodes vs. the medium bot -> qtable.npz
 pong-rl train --episodes 5000 --seed 1 --difficulty hard --out hard.npz --log train.jsonl
-pong-rl serve                               # http://127.0.0.1:5000: /watch and /dashboard
+pong-rl serve                               # http://127.0.0.1:5000: /watch, /dashboard, /play
 pong-rl serve --qtable hard.npz             # watch the agent from a specific Q-table
 pong-rl serve --host 0.0.0.0 --port 8080    # custom interface and port
 ```
@@ -104,12 +105,33 @@ chart library or CDN.
 Both POSTs need `Content-Type: application/json` and return 415 without it, and request bodies
 over 16 KiB return 413. A cross-origin page can POST `text/plain` or form data without the
 browser asking the server first, so without the JSON requirement any site open in your browser
-could start or stop training on localhost.
+could start or stop training on localhost. `POST /input` has the same guard.
+
+## Playing against the bot or the agent
+
+Open <http://127.0.0.1:5000/play> after `pong-rl serve`. You play the left paddle with W/S or the
+arrow keys. `/play?opponent=bot&difficulty=hard` picks the scripted bot and its difficulty, and
+`/play?opponent=agent` the trained agent (the dashboard's last run, or else the `--qtable` file).
+The agent learned on the left paddle, so it sees the field mirrored when it plays the right one.
+Without a trained Q-table the page says so and you play the bot instead. An optional `seed` (0 to
+2^32 - 1, default 0) picks the game.
+
+Every page load starts its own game on the server under a random session id. The page draws it
+with the same renderer as `/watch` and sends a key only when it goes down or up:
+
+| Endpoint | Does |
+| --- | --- |
+| `GET /play` | Starts a session and serves the page. 400 for a bad `opponent`, `difficulty` or `seed`; 503 when 32 sessions are already open. |
+| `GET /play/stream?session=ID` | Server-Sent Events: the session's frames at about 30 FPS. 404 for an unknown or expired session. A new stream for the same session ends the old one. |
+| `POST /input` | JSON body `{"session": ID, "action": "up"}` (`up`, `down` or `stay`); the paddle keeps moving that way until the next input. 204 on success, 400 for any other body, 404 for an unknown or expired session, 415 without `Content-Type: application/json`. |
+
+A session with no input and no open stream for 60 seconds is removed, so closing the tab cleans
+it up. Press New game for a fresh session.
 
 ## Running the server
 
 `serve` uses the Flask development server with `threaded=True`, so each viewer stream, the
-metric stream and the training run get their own thread. That is enough for a local demo, but it
+metric stream, each play request and the training run get their own thread. That is enough for a local demo, but it
 is not a production server: it is not hardened and does not scale. Run it on your own machine.
 
 `serve` binds to `127.0.0.1` by default and always runs with `debug=False`. Binding to `0.0.0.0`
@@ -138,12 +160,14 @@ pong_rl/
   training.py        training loop, episode logs, greedy evaluation
   match.py           continuous agent-vs-bot match for the viewer
   manager.py         TrainingManager: one background training run, thread-safe snapshots
+  play.py            PlaySession and PlayRegistry: human play games with an idle timeout
   cli.py             pong-rl console script (train, serve)
   web/
     __init__.py      create_app() Flask app factory
-    routes.py        HTTP routes: /, /watch, /stream, /dashboard, /train/*
+    routes.py        HTTP routes: /, /watch, /stream, /dashboard, /train/*, /play, /input
     templates/       HTML templates
-    static/js/       render.js and watch.js (viewer), chart.js and dashboard.js (training)
+    static/js/       render.js and watch.js (viewer), chart.js and dashboard.js (training),
+                     play.js (human play)
 tests/               pytest suite
 docs/digest/         one learning digest per issue
 pyproject.toml       package metadata, dependencies, ruff and pytest config
