@@ -114,7 +114,10 @@ def cmd_serve(args: argparse.Namespace) -> int:
             f"no Q-table at {args.qtable}: the viewer uses an untrained agent until one is saved "
             "there (pong-rl train)"
         )
-    # debug stays off: the Werkzeug debugger allows remote code execution.
+    print("watch the agent at /watch, train it from the browser at /dashboard")
+    # threaded=True gives each stream and request its own thread. This is Flask's development
+    # server: fine for a local demo, not for production. debug stays off: the Werkzeug
+    # debugger allows remote code execution.
     app.run(host=args.host, port=args.port, debug=False, threaded=True)
     return 0
 

@@ -1,5 +1,6 @@
 import json
 import logging
+import threading
 
 import pytest
 
@@ -7,9 +8,16 @@ from pong_rl import __version__
 from pong_rl.agent import QAgent
 from pong_rl.bot import DIFFICULTIES
 from pong_rl.engine import GameConfig
+from pong_rl.manager import TrainingManager
 from pong_rl.match import Match, Policy
 from pong_rl.web import create_app
-from pong_rl.web.routes import TICKS_PER_FRAME, sse_frames
+from pong_rl.web.routes import (
+    MANAGER_KEY,
+    TICKS_PER_FRAME,
+    TRAIN_DEFAULTS,
+    sse_frames,
+    sse_metrics,
+)
 
 
 def test_index_returns_html_page(client):
@@ -234,3 +242,306 @@ def test_sse_frames_does_not_burst_after_falling_behind():
 def test_create_app_rejects_a_bad_stream_fps(fps):
     with pytest.raises(ValueError, match="STREAM_FPS"):
         create_app({"STREAM_FPS": fps})
+
+
+# --- training dashboard ------------------------------------------------------------------
+
+LONG_RUN = 20_000  # the default TRAIN_MAX_EPISODES: never finishes within a test
+SNAPSHOT_KEYS = {"status", "run", "params", "episode", "error", "history"}
+
+
+def manager_of(app):
+    return app.extensions[MANAGER_KEY]
+
+
+def finish_run(client, app, **params):
+    response = client.post("/train/start", json=params)
+    assert response.status_code == 202
+    assert manager_of(app).wait(10.0)
+    return client.get("/train/status").get_json()
+
+
+def test_dashboard_serves_controls_charts_and_scripts(client):
+    response = client.get("/dashboard")
+    assert response.status_code == 200
+    body = response.get_data(as_text=True)
+    for element in (
+        'id="start"',
+        'id="stop"',
+        'id="episodes"',
+        'id="seed"',
+        'id="reward-chart"',
+        'id="win-chart"',
+        'data-start-url="/train/start"',
+        'data-stop-url="/train/stop"',
+        'data-stream-url="/train/stream"',
+        f'max="{LONG_RUN}"',
+        "/static/js/chart.js",
+        "/static/js/dashboard.js",
+    ):
+        assert element in body
+    for difficulty in DIFFICULTIES:
+        assert f'value="{difficulty}"' in body
+    assert '<script src="http' not in body  # no CDN: every script is served locally
+
+
+def test_index_links_to_dashboard(client):
+    assert 'href="/dashboard"' in client.get("/").get_data(as_text=True)
+
+
+@pytest.mark.parametrize("name", ["chart.js", "dashboard.js"])
+def test_dashboard_scripts_are_served(client, name):
+    response = client.get(f"/static/js/{name}")
+    assert response.status_code == 200
+    assert "javascript" in response.mimetype
+    response.close()
+
+
+def test_each_app_has_its_own_manager():
+    first, second = create_app({"TESTING": True}), create_app({"TESTING": True})
+    assert isinstance(manager_of(first), TrainingManager)
+    assert manager_of(first) is not manager_of(second)
+
+
+def test_status_starts_idle(client):
+    response = client.get("/train/status")
+    assert response.status_code == 200
+    snapshot = response.get_json()
+    assert set(snapshot) == SNAPSHOT_KEYS
+    assert snapshot["status"] == "idle"
+    assert snapshot["history"] == []
+
+
+def test_start_returns_202_and_runs_to_the_end(client, app):
+    response = client.post("/train/start", json={"episodes": 10, "difficulty": "easy", "seed": 3})
+    assert response.status_code == 202
+    assert response.get_json()["params"] == {"episodes": 10, "difficulty": "easy", "seed": 3}
+    assert "history" not in response.get_json()  # only /train/status and the stream send it
+    snapshot = finish_run_status(client, app)
+    assert snapshot["status"] == "finished"
+    assert len(snapshot["history"]) == 10
+
+
+def finish_run_status(client, app):
+    assert manager_of(app).wait(10.0)
+    return client.get("/train/status").get_json()
+
+
+def test_start_without_a_body_uses_the_defaults(client):
+    response = client.post("/train/start", content_type="application/json")
+    assert response.status_code == 202
+    assert response.get_json()["params"] == TRAIN_DEFAULTS
+
+
+@pytest.mark.parametrize("url", ["/train/start", "/train/stop"])
+@pytest.mark.parametrize(
+    "content_type", [None, "text/plain", "application/x-www-form-urlencoded", "multipart/form-data"]
+)
+def test_control_endpoints_refuse_non_json_requests(client, app, url, content_type):
+    # Content types a cross-origin page may POST without a CORS preflight (CSRF).
+    response = client.post(url, data='{"episodes": 10}', content_type=content_type)
+    assert response.status_code == 415
+    assert "application/json" in response.get_json()["error"]
+    assert manager_of(app).snapshot()["status"] == "idle"
+
+
+def test_stop_refuses_a_non_json_request_while_running(client, app):
+    client.post("/train/start", json={"episodes": LONG_RUN})
+    assert client.post("/train/stop", data="", content_type="text/plain").status_code == 415
+    assert manager_of(app).snapshot()["status"] == "running"
+
+
+def test_start_refuses_an_oversized_body(client, app):
+    body = json.dumps({"episodes": 10, "padding": "x" * 20_000})
+    response = client.post("/train/start", data=body, content_type="application/json")
+    assert response.status_code == 413
+    assert manager_of(app).snapshot()["status"] == "idle"
+
+
+def test_second_start_while_running_returns_409(client):
+    assert client.post("/train/start", json={"episodes": LONG_RUN}).status_code == 202
+    response = client.post("/train/start", json={"episodes": 5})
+    assert response.status_code == 409
+    body = response.get_json()
+    assert "error" in body
+    assert body["status"] == "running"
+    assert body["params"]["episodes"] == LONG_RUN
+    assert "history" not in body
+
+
+def test_stop_ends_a_running_run(client, app):
+    client.post("/train/start", json={"episodes": LONG_RUN})
+    response = client.post("/train/stop", json={})
+    assert response.status_code == 200
+    assert response.get_json()["stopping"] is True
+    assert "history" not in response.get_json()
+    snapshot = finish_run_status(client, app)
+    assert snapshot["status"] == "stopped"
+    assert snapshot["episode"] < LONG_RUN
+
+
+def test_stop_without_a_run_is_harmless(client):
+    response = client.post("/train/stop", content_type="application/json")
+    assert response.status_code == 200
+    assert response.get_json()["stopping"] is False
+    assert response.get_json()["status"] == "idle"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"episodes": 0},
+        {"episodes": LONG_RUN + 1},
+        {"episodes": "10"},
+        {"episodes": 1.5},
+        {"episodes": True},
+        {"episodes": None},
+        {"difficulty": "impossible"},
+        {"difficulty": 1},
+        {"difficulty": ["easy"]},
+        {"seed": -1},
+        {"seed": 2**32},
+        {"seed": False},
+        {"speed": 2},
+        [1, 2],
+        "text",
+        None,
+    ],
+)
+def test_start_rejects_bad_bodies(client, app, body):
+    response = client.post("/train/start", data=json.dumps(body), content_type="application/json")
+    assert response.status_code == 400
+    assert "error" in response.get_json()
+    assert manager_of(app).snapshot()["status"] == "idle"
+
+
+def test_start_rejects_invalid_json(client):
+    response = client.post("/train/start", data="{not json", content_type="application/json")
+    assert response.status_code == 400
+    assert "error" in response.get_json()
+
+
+def test_start_respects_a_configured_episode_cap():
+    app = create_app({"TESTING": True, "TRAIN_MAX_EPISODES": 50})
+    response = app.test_client().post("/train/start", json={"episodes": 51})
+    assert response.status_code == 400
+    assert "1..50" in response.get_json()["error"]
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("TRAIN_MAX_EPISODES", 0),
+        ("TRAIN_MAX_EPISODES", 1.5),
+        ("TRAIN_MAX_EPISODES", True),
+        ("TRAIN_STREAM_INTERVAL", 0),
+        ("TRAIN_STREAM_INTERVAL", 61),
+        ("TRAIN_STREAM_INTERVAL", "1"),
+    ],
+)
+def test_create_app_rejects_bad_training_config(key, value):
+    with pytest.raises(ValueError, match=key):
+        create_app({key: value})
+
+
+def test_watch_uses_the_policy_of_a_finished_dashboard_run(client, app):
+    app.config["STREAM_FPS"] = 1000
+    assert read_events(client.get("/stream"), 1)[0]["agent"] == "untrained"
+    finish_run(client, app, episodes=5, difficulty="easy")
+    assert read_events(client.get("/stream"), 1)[0]["agent"] == "trained"
+
+
+def test_train_stream_starts_with_the_full_snapshot(client, app):
+    finish_run(client, app, episodes=6, difficulty="easy")
+    response = client.get("/train/stream")
+    assert response.status_code == 200
+    assert response.mimetype == "text/event-stream"
+    assert response.headers["Cache-Control"] == "no-cache"
+    (event,) = read_events(response, 1)
+    assert event["reset"] is True
+    assert event["status"] == "finished"
+    assert [point["episode"] for point in event["points"]] == list(range(1, 7))
+    assert "history" not in event
+
+
+def test_train_stream_disconnect_ends_the_generator(client, caplog):
+    with caplog.at_level(logging.INFO, logger="pong_rl.web.routes"):
+        read_events(client.get("/train/stream"), 1)
+    assert "training stream ended" in caplog.text
+
+
+class FakeManager:
+    """Hands out queued snapshots (the last one repeats) and exposes its lock."""
+
+    def __init__(self, snapshots):
+        self.snapshots = list(snapshots)
+        self.calls = []
+        self.lock = threading.Lock()
+
+    def snapshot(self, since=0):
+        with self.lock:
+            self.calls.append(since)
+            snap = self.snapshots[0] if len(self.snapshots) == 1 else self.snapshots.pop(0)
+            history = [dict(point) for point in snap["history"] if point["episode"] > since]
+            return {**snap, "history": history}
+
+
+def fake_snapshot(run, status, episodes):
+    return {
+        "status": status,
+        "run": run,
+        "params": None,
+        "episode": episodes[-1] if episodes else 0,
+        "error": None,
+        "history": [
+            {"episode": n, "reward": 0.0, "win_rate": 0.0, "epsilon": 1.0} for n in episodes
+        ],
+    }
+
+
+def collect(generator, count):
+    items = [next(generator) for _ in range(count)]
+    generator.close()
+    return [json.loads(item[6:]) if item.startswith("data: ") else item for item in items]
+
+
+def test_sse_metrics_sends_deltas_pings_and_resets():
+    manager = FakeManager(
+        [
+            fake_snapshot(1, "running", [1, 2]),
+            fake_snapshot(1, "running", [1, 2, 3]),
+            fake_snapshot(1, "running", [1, 2, 3]),  # nothing new
+            fake_snapshot(1, "finished", [1, 2, 3]),  # only the status changed
+            fake_snapshot(2, "running", [1]),  # a new run: asked once with since, once without
+            fake_snapshot(2, "running", [1]),
+        ]
+    )
+    first, delta, ping, finished, reset = collect(
+        sse_metrics(manager, 0.5, sleep=lambda _: None), 5
+    )
+    assert first["reset"] is True
+    assert [point["episode"] for point in first["points"]] == [1, 2]
+    assert delta["reset"] is False
+    assert [point["episode"] for point in delta["points"]] == [3]
+    assert ping == ": ping\n\n"
+    assert finished["status"] == "finished"
+    assert finished["points"] == []
+    assert reset["reset"] is True
+    assert reset["run"] == 2
+    assert [point["episode"] for point in reset["points"]] == [1]
+    assert manager.calls == [0, 2, 3, 3, 3, 0]
+
+
+def test_sse_metrics_never_sleeps_holding_the_lock():
+    manager = FakeManager([fake_snapshot(1, "running", [1])])
+    held = []
+    collect(sse_metrics(manager, 0.5, sleep=lambda _: held.append(manager.lock.locked())), 4)
+    assert held
+    assert not any(held)
+
+
+def test_sse_metrics_sleeps_the_configured_interval():
+    sleeps = []
+    manager = FakeManager([fake_snapshot(1, "idle", [])])
+    collect(sse_metrics(manager, 0.25, sleep=sleeps.append), 3)
+    assert sleeps == [0.25, 0.25]
