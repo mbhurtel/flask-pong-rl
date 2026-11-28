@@ -1,5 +1,7 @@
+import itertools
 import json
 import logging
+import re
 import threading
 
 import pytest
@@ -10,9 +12,11 @@ from pong_rl.bot import DIFFICULTIES
 from pong_rl.engine import GameConfig
 from pong_rl.manager import TrainingManager
 from pong_rl.match import Match, Policy
+from pong_rl.play import PlayRegistry
 from pong_rl.web import create_app
 from pong_rl.web.routes import (
     MANAGER_KEY,
+    PLAY_KEY,
     TICKS_PER_FRAME,
     TRAIN_DEFAULTS,
     sse_frames,
@@ -545,3 +549,240 @@ def test_sse_metrics_sleeps_the_configured_interval():
     manager = FakeManager([fake_snapshot(1, "idle", [])])
     collect(sse_metrics(manager, 0.25, sleep=sleeps.append), 3)
     assert sleeps == [0.25, 0.25]
+
+
+# --- /play, /play/stream and POST /input -------------------------------------------------
+
+
+def play_registry(client) -> PlayRegistry:
+    return client.application.extensions[PLAY_KEY]
+
+
+def session_id_in(response):
+    match = re.search(r'data-session="([^"]+)"', response.get_data(as_text=True))
+    assert match, "the page carries no session id"
+    return match.group(1)
+
+
+def start_play(client, query=""):
+    """Load /play and return the new session id (read from the page)."""
+    response = client.get(f"/play{query}")
+    assert response.status_code == 200, response.get_data(as_text=True)
+    return session_id_in(response)
+
+
+def post_input(client, body, content_type="application/json"):
+    data = body if isinstance(body, str) else json.dumps(body)
+    return client.post("/input", data=data, content_type=content_type)
+
+
+def frame_of(chunk):
+    text = chunk.decode() if isinstance(chunk, bytes) else chunk
+    return json.loads(text[len("data: ") :])
+
+
+def test_play_serves_canvas_keys_and_scripts(fast_client):
+    response = fast_client.get("/play")
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    body = response.get_data(as_text=True)
+    assert "<canvas" in body
+    assert "/static/js/render.js" in body  # the /watch renderer
+    assert "/static/js/play.js" in body
+    assert 'data-input-url="/input"' in body
+    assert "<kbd>W</kbd>" in body
+    assert 'id="fallback"' not in body
+
+
+def test_play_creates_one_session_per_load(fast_client):
+    first, second = start_play(fast_client), start_play(fast_client)
+    assert first != second
+    assert len(play_registry(fast_client)) == 2
+
+
+@pytest.mark.parametrize(
+    "query", ["?opponent=human", "?opponent=", "?difficulty=impossible", "?seed=-1", "?seed=x"]
+)
+def test_play_rejects_bad_parameters(fast_client, query):
+    response = fast_client.get(f"/play{query}")
+    assert response.status_code == 400
+    assert "error" in response.get_json()
+    assert len(play_registry(fast_client)) == 0
+
+
+def test_play_with_agent_and_no_qtable_falls_back_to_the_bot(fast_client):
+    response = fast_client.get("/play?opponent=agent&difficulty=hard")
+    body = response.get_data(as_text=True)
+    assert 'id="fallback"' in body
+    assert "No trained Q-table yet" in body
+    session_id = session_id_in(response)
+    (frame,) = read_events(fast_client.get(f"/play/stream?session={session_id}"), 1)
+    assert frame["opponent"] == "bot"
+    assert frame["difficulty"] == "hard"
+
+
+def test_play_with_a_trained_agent(tmp_path):
+    path = tmp_path / "qtable.npz"
+    QAgent(seed=0).save(path)
+    app = create_app({"TESTING": True, "STREAM_FPS": 1000, "QTABLE_PATH": str(path)})
+    client = app.test_client()
+    response = client.get("/play?opponent=agent")
+    assert 'id="fallback"' not in response.get_data(as_text=True)
+    session_id = session_id_in(response)
+    (frame,) = read_events(client.get(f"/play/stream?session={session_id}"), 1)
+    assert frame["opponent"] == "agent"
+    assert frame["difficulty"] is None
+
+
+def test_play_refuses_new_sessions_over_the_cap():
+    client = create_app({"TESTING": True, "PLAY_MAX_SESSIONS": 1}).test_client()
+    start_play(client)
+    response = client.get("/play")
+    assert response.status_code == 503
+    assert "error" in response.get_json()
+
+
+def test_play_stream_sends_renderer_frames(fast_client):
+    session_id = start_play(fast_client, "?difficulty=easy")
+    response = fast_client.get(f"/play/stream?session={session_id}")
+    assert response.mimetype == "text/event-stream"
+    frames = read_events(response, 3)
+    assert {"tick", "ball", "paddles", "score", "rally", "field"} <= set(frames[0])
+    assert [frame["tick"] for frame in frames] == [0, TICKS_PER_FRAME, 2 * TICKS_PER_FRAME]
+
+
+@pytest.mark.parametrize("query", ["?session=nope", ""])
+def test_play_stream_with_an_unknown_session_returns_404(fast_client, query):
+    response = fast_client.get(f"/play/stream{query}")
+    assert response.status_code == 404
+    assert "error" in response.get_json()
+
+
+def test_a_new_stream_ends_the_old_one(fast_client):
+    session_id = start_play(fast_client)
+    old = fast_client.get(f"/play/stream?session={session_id}")
+    old_events = iter(old.response)
+    next(old_events)
+    new = fast_client.get(f"/play/stream?session={session_id}")
+    try:
+        read_events(new, 1)
+        with pytest.raises(StopIteration):  # the old stream stops instead of stepping too
+            next(old_events)
+    finally:
+        old.close()
+
+
+@pytest.mark.parametrize(("action", "sign"), [("up", -1), ("down", 1), ("stay", 0)])
+def test_input_changes_the_paddle_direction(fast_client, action, sign):
+    session_id = start_play(fast_client)
+    response = fast_client.get(f"/play/stream?session={session_id}")
+    events = iter(response.response)
+    try:
+        positions = [frame_of(next(events))["paddles"]["left"]]
+        reply = post_input(fast_client, {"session": session_id, "action": action})
+        assert reply.status_code == 204
+        positions += [frame_of(next(events))["paddles"]["left"] for _ in range(3)]
+    finally:
+        response.close()
+    moves = [after - before for before, after in itertools.pairwise(positions)]
+    speed = TICKS_PER_FRAME * GameConfig().paddle_speed
+    assert moves == [sign * speed] * 3
+
+
+def test_input_with_an_unknown_session_returns_404(fast_client):
+    response = post_input(fast_client, {"session": "nope", "action": "up"})
+    assert response.status_code == 404
+    assert "error" in response.get_json()
+
+
+def test_input_for_an_expired_session_returns_404():
+    clock = {"now": 0.0}
+    app = create_app({"TESTING": True})
+    app.extensions[PLAY_KEY] = PlayRegistry(idle_timeout=60, clock=lambda: clock["now"])
+    client = app.test_client()
+    session_id = start_play(client)
+    clock["now"] = 61
+    assert post_input(client, {"session": session_id, "action": "up"}).status_code == 404
+    assert client.get(f"/play/stream?session={session_id}").status_code == 404
+    assert len(play_registry(client)) == 0
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"action": "up"},
+        {"session": "SID"},
+        {"session": "SID", "action": "up", "extra": 1},
+        {"session": "SID", "action": "UP"},
+        {"session": "SID", "action": "jump"},
+        {"session": "SID", "action": ""},
+        {"session": "SID", "action": None},
+        {"session": "SID", "action": 1},
+        {"session": "SID", "action": ["up"]},
+        {"session": "SID", "action": {"up": 1}},
+        {"session": 1, "action": "up"},
+        {"session": None, "action": "up"},
+        ["SID", "up"],
+        "up",
+        None,
+    ],
+)
+def test_input_rejects_bad_bodies(fast_client, body):
+    session_id = start_play(fast_client)
+    if isinstance(body, dict):
+        body = {key: session_id if value == "SID" else value for key, value in body.items()}
+    response = post_input(fast_client, json.dumps(body))
+    assert response.status_code == 400
+    assert "error" in response.get_json()
+
+
+def test_input_rejects_invalid_json(fast_client):
+    response = post_input(fast_client, "{not json")
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize("content_type", ["text/plain", "application/x-www-form-urlencoded"])
+def test_input_refuses_non_json_requests(fast_client, content_type):
+    session_id = start_play(fast_client)
+    body = json.dumps({"session": session_id, "action": "up"})
+    assert post_input(fast_client, body, content_type).status_code == 415
+
+
+def test_input_is_post_only(fast_client):
+    assert fast_client.get("/input").status_code == 405
+
+
+def test_index_links_to_play(client):
+    body = client.get("/").get_data(as_text=True)
+    assert 'href="/play"' in body
+    assert 'href="/play?opponent=agent"' in body
+
+
+def test_play_script_is_served(client):
+    response = client.get("/static/js/play.js")
+    assert response.status_code == 200
+    assert "javascript" in response.mimetype
+    response.close()
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("PLAY_IDLE_TIMEOUT", 0),
+        ("PLAY_IDLE_TIMEOUT", "60"),
+        ("PLAY_IDLE_TIMEOUT", True),
+        ("PLAY_MAX_SESSIONS", 0),
+        ("PLAY_MAX_SESSIONS", 1.5),
+        ("PLAY_MAX_SESSIONS", True),
+    ],
+)
+def test_create_app_rejects_bad_play_config(key, value):
+    with pytest.raises(ValueError, match=key):
+        create_app({"TESTING": True, key: value})
+
+
+def test_sse_frames_stops_when_no_longer_alive():
+    match = Match(Policy.untrained(), "easy", seed=0)
+    alive = iter([True, True, False])
+    frames = list(sse_frames(match, 1000, sleep=lambda _: None, alive=lambda: next(alive)))
+    assert len(frames) == 2
