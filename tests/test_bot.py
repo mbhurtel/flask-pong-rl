@@ -1,9 +1,10 @@
+import math
 import random
 
 import pytest
 
 from pong_rl.bot import DIFFICULTIES, BotProfile, ScriptedBot
-from pong_rl.engine import DOWN, STAY, UP
+from pong_rl.engine import DOWN, STAY, UP, Game
 
 
 def make_bot(difficulty: str = "hard", seed: int = 0) -> ScriptedBot:
@@ -134,3 +135,46 @@ def test_same_seed_gives_same_actions():
         return [bot.act(f) for f in frames]
 
     assert run(7) == run(7)
+
+
+# --- against a fixed server -------------------------------------------------------------
+
+
+def count_returns(difficulty: str, seed: int, rallies: int = 200) -> int:
+    """Serve ``rallies`` balls at the bot from mid-field and count how many it returns.
+
+    Each serve has a seeded random height, angle and speed; the left paddle never moves, and a
+    rally ends on the bot's first hit or miss.
+    """
+    server = random.Random(seed)
+    game = Game(random.Random(seed))
+    bot = ScriptedBot(difficulty, random.Random(seed), game.config)
+    returned = 0
+    for _ in range(rallies):
+        game.reset()
+        bot.reset()
+        angle = math.radians(server.uniform(-45, 45))
+        speed = server.uniform(5, 10)
+        game.ball_x, game.ball_y = game.config.width / 2, server.uniform(50, 350)
+        game.ball_vx, game.ball_vy = speed * math.cos(angle), speed * math.sin(angle)
+        while True:
+            events = game.step(STAY, bot.act(game.to_dict()))
+            if events.hit_right:
+                returned += 1
+                break
+            if events.point_left:
+                break
+    return returned
+
+
+def test_hard_returns_more_balls_than_easy():
+    easy = count_returns("easy", seed=0)
+    medium = count_returns("medium", seed=0)
+    hard = count_returns("hard", seed=0)
+    assert easy < medium <= hard
+    assert hard - easy >= 40  # out of 200 rallies: a clear gap, not noise
+    assert easy > 0  # beatable, but not useless
+
+
+def test_rallies_are_deterministic_with_the_same_seed():
+    assert count_returns("medium", seed=3) == count_returns("medium", seed=3)
